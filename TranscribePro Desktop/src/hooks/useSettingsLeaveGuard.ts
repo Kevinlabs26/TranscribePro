@@ -36,11 +36,15 @@ export function useSettingsLeaveGuard(dirty: boolean) {
 
   useEffect(() => {
     if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => {
+    const warn = (event: Event) => {
       event.preventDefault()
-      event.returnValue = ''
+      if (event instanceof BeforeUnloadEvent) event.returnValue = ''
     }
     window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
+    window.addEventListener('app-update-before-install', warn)
+    return () => {
+      window.removeEventListener('beforeunload', warn)
+      window.removeEventListener('app-update-before-install', warn)
+    }
   }, [dirty])
 }

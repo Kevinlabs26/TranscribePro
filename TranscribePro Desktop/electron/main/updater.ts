@@ -12,10 +12,10 @@ import { app, BrowserWindow, ipcMain } from 'electron'
 import electronUpdater from 'electron-updater'
 import { logger } from './logger'
 import { isTrustedWindowSender } from './security'
+import type { AppUpdateStatus } from '../../src/types'
 
 let wired = false
-type UpdateStatus = { event: string; message?: string; version?: string; percent?: number }
-let status: UpdateStatus = { event: 'idle' }
+let status: AppUpdateStatus = { event: 'idle' }
 
 /**
  * Reject update feed URLs that would let a network attacker substitute a
@@ -62,20 +62,21 @@ export function assertUpdateFeedIsSecure(feed: string, envName: string): void {
   );
 }
 
-function send(win: BrowserWindow | null, payload: UpdateStatus) {
+function send(win: BrowserWindow | null, payload: AppUpdateStatus) {
   status = payload
   if (win && !win.isDestroyed()) {
     win.webContents.send('app-update-status', payload)
   }
 }
 
-export function setupAutoUpdater(getMainWindow: () => BrowserWindow | null): void {
+export function setupAutoUpdater(getMainWindow: () => BrowserWindow | null, isSessionActive: () => boolean): void {
   if (wired) return
   wired = true
 
   let check = async (): Promise<{ ok: boolean; message?: string; version?: string }> => ({
     ok: false, message: status.message || 'Auto-update is unavailable',
   })
+  let install = (): { ok: boolean } => ({ ok: false })
   ipcMain.handle('app-update-status', event => {
     if (!isTrustedWindowSender(event)) return { event: 'error', message: 'Untrusted sender' }
     return status
@@ -83,6 +84,10 @@ export function setupAutoUpdater(getMainWindow: () => BrowserWindow | null): voi
   ipcMain.handle('app-update-check', event => {
     if (!isTrustedWindowSender(event)) return { ok: false, message: 'Untrusted sender' }
     return check()
+  })
+  ipcMain.handle('app-update-install', event => {
+    if (!isTrustedWindowSender(event) || event.sender !== getMainWindow()?.webContents) return { ok: false }
+    return install()
   })
 
   if (!app.isPackaged) {
@@ -100,12 +105,13 @@ export function setupAutoUpdater(getMainWindow: () => BrowserWindow | null): voi
     }
 
     autoUpdater.autoDownload = true
-    autoUpdater.autoInstallOnAppQuit = true
+    autoUpdater.autoInstallOnAppQuit = false
+    autoUpdater.autoRunAppAfterInstall = true
     autoUpdater.allowDowngrade = false
     autoUpdater.allowPrerelease = false
     let pending: ReturnType<typeof check> | null = null
     check = () => {
-      if (status.event === 'available' || status.event === 'progress' || status.event === 'downloaded') {
+      if (['available', 'progress', 'downloaded', 'installing'].includes(status.event)) {
         return Promise.resolve({ ok: true, message: status.message, version: status.version })
       }
       if (pending) return pending
@@ -135,10 +141,10 @@ export function setupAutoUpdater(getMainWindow: () => BrowserWindow | null): voi
     })
     autoUpdater.on('error', (err) => {
       logger.warn(`autoUpdater error: ${err}`)
-      send(getMainWindow(), { event: 'error', message: String(err) })
+      send(getMainWindow(), { event: 'error', message: String(err), version: status.version })
     })
     autoUpdater.on('update-cancelled', () => {
-      send(getMainWindow(), { event: 'error', message: 'Update download cancelled; check again to retry' })
+      send(getMainWindow(), { event: 'error', message: 'Update download cancelled; check again to retry', version: status.version })
     })
     autoUpdater.on('download-progress', (p) => {
       send(getMainWindow(), {
@@ -151,10 +157,24 @@ export function setupAutoUpdater(getMainWindow: () => BrowserWindow | null): voi
     autoUpdater.on('update-downloaded', (info) => {
       send(getMainWindow(), {
         event: 'downloaded',
-        message: `Update ${info.version} ready — will install on quit`,
+        message: `Update ${info.version} is ready to install`,
         version: info.version,
       })
     })
+
+    install = () => {
+      if (status.event !== 'downloaded' || isSessionActive()) return { ok: false }
+      const { version } = status
+      send(getMainWindow(), { event: 'installing', version, message: 'Opening the installer…' })
+      try {
+        autoUpdater.quitAndInstall(false)
+        return { ok: (status as AppUpdateStatus).event === 'installing' }
+      } catch (err) {
+        logger.warn(`autoUpdater install failed: ${err}`)
+        send(getMainWindow(), { event: 'error', version, message: String(err) })
+        return { ok: false }
+      }
+    }
 
     // Keep checking while the app remains open; never interrupt an active session.
     const startup = setTimeout(() => { void check() }, 8_000)

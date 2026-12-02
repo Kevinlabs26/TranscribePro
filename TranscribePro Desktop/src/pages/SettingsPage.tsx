@@ -1899,7 +1899,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               title={t('settings.advanced.updates_title', 'Updates')}
               description={t(
                 'settings.advanced.updates_hint',
-                'Installed builds check at startup and every 6 hours, download updates in the background, and install them on normal quit. Recording is never interrupted.',
+                'TranscribePro checks for updates at startup and every 6 hours. Downloads run in the background. Choose when to install and restart.',
               )}
             >
             <div className="srow">
@@ -1926,6 +1926,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                       .then(([electronRes, jsonRes]) => {
                         if (electronRes?.ok) {
                           setUpdateInfo(null)
+                          window.dispatchEvent(new Event('app-update-show'))
                           return
                         }
                         if (jsonRes) {

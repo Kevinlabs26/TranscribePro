@@ -250,6 +250,13 @@ export type FloatingSubtitles = Record<Direction, {
   translated: FloatingSubtitle | null
 }>
 
+export interface AppUpdateStatus {
+  event: string
+  message?: string
+  version?: string
+  percent?: number
+}
+
 /** Electron API ( preload ) */
 export interface ElectronAPI {
   daemonToken: string
@@ -288,10 +295,11 @@ export interface ElectronAPI {
   onSubtitleSettingsRequest: (cb: (data: Record<string, unknown>) => void) => () => void
 
   checkForAppUpdate?: () => Promise<{ ok: boolean; message?: string; version?: string }>
-  getAppUpdateStatus?: () => Promise<{ event: string; message?: string; version?: string; percent?: number }>
-  onAppUpdateStatus?: (
-    cb: (payload: { event: string; message?: string; version?: string; percent?: number }) => void,
-  ) => () => void
+  installAppUpdate?: () => Promise<{ ok: boolean }>
+  getCompletedAppUpdate?: () => Promise<string | null>
+  markCompletedAppUpdateShown?: (version: string) => Promise<void>
+  getAppUpdateStatus?: () => Promise<AppUpdateStatus>
+  onAppUpdateStatus?: (cb: (payload: AppUpdateStatus) => void) => () => void
 }
 
 /** Stats（ stats_manager.get_summary()） */

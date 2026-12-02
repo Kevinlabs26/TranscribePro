@@ -24,6 +24,7 @@ import { HistoryPage } from './pages/HistoryPage'
 import { RecordingsPage } from './pages/RecordingsPage'
 import { GlossaryPage } from './pages/GlossaryPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { AppUpdateNotice } from './components/AppUpdateNotice'
 import { ByoSupportPage } from './pages/ByoSupportPage'
 import { StatsPage } from './pages/StatsPage'
 import { APP_DISPLAY_NAME, APP_VERSION } from './shared/product'
@@ -599,6 +600,10 @@ const AppShell: React.FC = () => {
           showLabels={showSidebarLabels}
         />}
         <main className={`main-area ${location.pathname === '/' || location.pathname === '/send' ? 'main-area--console' : ''}`}>
+          <AppUpdateNotice busy={
+            showOnboarding || streamStatus.receive.running || streamStatus.send.running
+            || ['queued', 'synthesizing', 'playing'].includes(speechOutput?.status || '')
+          } />
           {(!connected || daemonHardFail) && (
             <div className={`conn-banner ${daemonHardFail ? 'conn-banner--danger' : ''}`} role="alert">
               <div className="conn-banner-text">

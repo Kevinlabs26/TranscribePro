@@ -6,7 +6,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron'
-import type { Direction, FloatingSubtitle, FloatingSubtitles } from '../../src/types'
+import type { AppUpdateStatus, Direction, FloatingSubtitle, FloatingSubtitles } from '../../src/types'
 
 const daemonToken = process.argv
   .find((arg) => arg.startsWith('--transcribepro-daemon-token='))
@@ -126,13 +126,16 @@ const api = {
   checkForAppUpdate: (): Promise<{ ok: boolean; message?: string }> => {
     return ipcRenderer.invoke('app-update-check')
   },
-  getAppUpdateStatus: (): Promise<{ event: string; message?: string; version?: string; percent?: number }> => {
+  installAppUpdate: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('app-update-install'),
+  getCompletedAppUpdate: (): Promise<string | null> => ipcRenderer.invoke('app-update-completed'),
+  markCompletedAppUpdateShown: (version: string): Promise<void> => ipcRenderer.invoke('app-update-completed-shown', version),
+  getAppUpdateStatus: (): Promise<AppUpdateStatus> => {
     return ipcRenderer.invoke('app-update-status')
   },
-  onAppUpdateStatus: (callback: (payload: { event: string; message?: string; version?: string; percent?: number }) => void) => {
+  onAppUpdateStatus: (callback: (payload: AppUpdateStatus) => void) => {
     const handler = (
       _event: Electron.IpcRendererEvent,
-      payload: { event: string; message?: string; version?: string; percent?: number },
+      payload: AppUpdateStatus,
     ) => callback(payload)
     ipcRenderer.on('app-update-status', handler)
     return () => ipcRenderer.removeListener('app-update-status', handler)

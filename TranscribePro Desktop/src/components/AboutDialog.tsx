@@ -46,6 +46,18 @@ export const AboutDialog: React.FC<Props> = ({ open, onClose, onOpenSettings }) 
     setUpdateBusy(true)
     setUpdateMsg('')
     try {
+      const installer = await window.electronAPI?.checkForAppUpdate?.().catch(() => null)
+      if (installer?.ok) {
+        const status = await window.electronAPI?.getAppUpdateStatus?.()
+        if (status) {
+          setUpdateMsg(t(`settings.advanced.update_status_${status.event}`, status.message || '', {
+            version: status.version || APP_VERSION,
+            percent: Math.round(status.percent || 0),
+          }))
+        }
+        window.dispatchEvent(new Event('app-update-show'))
+        return
+      }
       const res = await api.checkForUpdate()
       setUpdateMsg(getUpdateCheckMessage(res, t))
       if (res.configured === true && (res.status === 'available' || !res.status)

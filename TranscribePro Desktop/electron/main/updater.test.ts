@@ -14,9 +14,11 @@ vi.mock('./logger', () => ({ logger: { info: vi.fn(), warn: vi.fn() } }))
 async function setup() {
   const module = await import('./updater')
   const send = vi.fn()
-  module.setupAutoUpdater(() => ({ isDestroyed: () => false, webContents: { send } }) as any)
-  const ipc = (name: string) => mocks.handle.mock.calls.find(call => call[0] === name)![1]({})
-  return { ...module, ipc, send }
+  const contents = { send }
+  const sessionActive = vi.fn(() => false)
+  module.setupAutoUpdater(() => ({ isDestroyed: () => false, webContents: contents }) as any, sessionActive)
+  const ipc = (name: string, sender = contents) => mocks.handle.mock.calls.find(call => call[0] === name)![1]({ sender })
+  return { ...module, ipc, send, sessionActive }
 }
 
 beforeEach(() => {
@@ -35,10 +37,10 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 
 describe('installed automatic updates', () => {
-  it('checks after startup and every six hours; delegates installation to normal quit', async () => {
+  it('checks after startup and every six hours without installing on quit', async () => {
     await setup()
     expect(mocks.updater.autoDownload).toBe(true)
-    expect(mocks.updater.autoInstallOnAppQuit).toBe(true)
+    expect(mocks.updater.autoInstallOnAppQuit).toBe(false)
     expect(mocks.updater.allowDowngrade).toBe(false)
     expect(mocks.updater.allowPrerelease).toBe(false)
     await vi.advanceTimersByTimeAsync(8_000)
@@ -66,6 +68,30 @@ describe('installed automatic updates', () => {
     expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
   })
 
+  it('opens the visible installer only after explicit confirmation in the main window', async () => {
+    const { ipc, sessionActive } = await setup()
+    expect(ipc('app-update-install')).toEqual({ ok: false })
+    mocks.updater.emit('update-downloaded', { version: '1.0.5' })
+    expect(ipc('app-update-install', { send: vi.fn() })).toEqual({ ok: false })
+    sessionActive.mockReturnValue(true)
+    expect(ipc('app-update-install')).toEqual({ ok: false })
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+    sessionActive.mockReturnValue(false)
+    expect(ipc('app-update-install')).toEqual({ ok: true })
+    expect(ipc('app-update-status')).toMatchObject({ event: 'installing', version: '1.0.5' })
+    expect(ipc('app-update-install')).toEqual({ ok: false })
+    expect(mocks.updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(false)
+    expect(mocks.updater.autoRunAppAfterInstall).toBe(true)
+  })
+
+  it('surfaces installer failures with the version so the app can retry', async () => {
+    const { ipc } = await setup()
+    mocks.updater.emit('update-downloaded', { version: '1.0.5' })
+    mocks.updater.quitAndInstall.mockImplementationOnce(() => mocks.updater.emit('error', new Error('installer unavailable')))
+    expect(ipc('app-update-install')).toEqual({ ok: false })
+    expect(ipc('app-update-status')).toMatchObject({ event: 'error', version: '1.0.5' })
+  })
+
   it('coalesces manual/startup checks and retries after failure or cancellation', async () => {
     const { ipc } = await setup()
     let finish!: (value: any) => void
@@ -88,6 +114,7 @@ describe('installed automatic updates', () => {
     const { ipc } = await setup()
     mocks.trusted.mockReturnValue(false)
     expect(await ipc('app-update-check')).toMatchObject({ ok: false })
+    expect(ipc('app-update-install')).toEqual({ ok: false })
     expect(ipc('app-update-status')).toEqual({ event: 'error', message: 'Untrusted sender' })
     expect(mocks.updater.checkForUpdates).not.toHaveBeenCalled()
   })
@@ -100,7 +127,7 @@ describe('installed automatic updates', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it.each(['http://updates.example/feed', 'file:///C:/feed/', 'https://user:secret@example.com/', 'https://example.com/#feed', 'invalid'])('refuses unsafe feed %s before any download', async feed => {
+  it.each(['http://updates.example/feed', 'file:///C:/feed/', 'https://placeholder-user:placeholder-secret@example.com/', 'https://example.com/#feed', 'invalid'])('refuses unsafe feed %s before any download', async feed => {
     vi.stubEnv('TRANSCRIBEPRO_UPDATE_FEED', feed)
     const { ipc } = await setup()
     expect(ipc('app-update-status').event).toBe('error')

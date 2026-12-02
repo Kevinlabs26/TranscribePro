@@ -25,6 +25,7 @@ import { trayManager } from './tray'
 import { hotkeyManager } from './hotkeys'
 import { subtitleWindowManager } from './subtitle-window'
 import { setupAutoUpdater } from './updater'
+import { getCompletedUpdate, recordLaunchedVersion } from './update-completion'
 import { isNetworkPath, isTrustedWindowSender, protectWindowNavigation } from './security'
 
 const dataDirOverride = (process.env.TRANSCRIBEPRO_DATA_DIR || '').trim()
@@ -47,6 +48,15 @@ if (!APP_LOCK) {
 }
 
 let mainWindow: BrowserWindow | null = null
+let translationActive = false
+let completedUpdate: string | null = null
+if (app.isPackaged) {
+  try {
+    completedUpdate = getCompletedUpdate(dataDir, app.getVersion(), process.argv.includes('--updated'))
+  } catch (error) {
+    logger.warn(`Could not check for a completed update: ${error}`)
+  }
+}
 
 // ============================================================
 // 
@@ -122,9 +132,24 @@ function createMainWindow(): void {
 // IPC 
 // ============================================================
 function setupIPC(): void {
+  ipcMain.handle('app-update-completed', event => {
+    if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return null
+    return completedUpdate
+  })
+  ipcMain.handle('app-update-completed-shown', (event, version: string) => {
+    if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents || !completedUpdate || version !== completedUpdate) return
+    try {
+      recordLaunchedVersion(dataDir, completedUpdate)
+    } catch (error) {
+      logger.warn(`Could not record update completion: ${error}`)
+    }
+    completedUpdate = null
+  })
+
  // ( → )
   ipcMain.on('translation-status', (event, isReceiving: boolean, isSending: boolean) => {
-    if (!isTrustedWindowSender(event)) return
+    if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return
+    translationActive = isReceiving === true || isSending === true
     trayManager.updateStatus(isReceiving, isSending)
   })
 
@@ -334,7 +359,7 @@ app.whenReady().then(async () => {
   setupIPC()
 
   // 6. Optional electron-updater (packaged + feed configured)
-  setupAutoUpdater(() => mainWindow)
+  setupAutoUpdater(() => mainWindow, () => translationActive)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

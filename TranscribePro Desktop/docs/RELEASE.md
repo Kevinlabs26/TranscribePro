@@ -118,12 +118,16 @@ source archive, license and build recipe ship in `resources/licenses/ffmpeg`.
 Default repo in open-source tree: `Kevinlabs26/TranscribePro` (override when forking).
 
 Installed builds check 8 seconds after startup and every 6 hours while running.
-Updates download automatically and install on **normal application quit**, after
-the Python daemon has stopped. Closing to the tray is not quitting. Downloads
-never force a restart or stop a recording. Settings → Advanced → Updates shows
-live progress and restores the current state if opened after the download.
-Concurrent checks share one request; failures/cancellations can retry, and ready
-downloads are retained until quit. Downgrades and prereleases are disabled.
+Updates download in the background and appear in the main window. An active
+recording or translation keeps the update in the banner until the session ends.
+Once the download is ready, **Install and restart** opens the Windows installer.
+The installer reopens TranscribePro after installation. **Later** keeps the
+update available from the banner or a manual check. Closing the app leaves the
+installer unlaunched. Concurrent checks share one request, and failed downloads
+can be retried. Downgrades and prereleases are disabled.
+
+The first launch after an upgrade shows the installed version once per local
+profile. Fresh installs and subsequent launches of the same version skip it.
 
 The bundled GitHub publish configuration is the default feed; no user setup or
 token is needed for a public repository. Upload the newer version's installer,
