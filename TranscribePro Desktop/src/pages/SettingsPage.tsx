@@ -721,8 +721,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
     }
   }
 
+  const isDuplicateModel = (profileId: string, type: ProviderModelType, name: string, exceptId?: string) => {
+    const profile = settings?.provider_profiles.find((item) => item.id === profileId)
+    const duplicate = profile?.models?.some((model) =>
+      model.id !== exceptId && model.type === type && model.name.trim() === name,
+    )
+    if (duplicate) toast(t('settings.api.model_duplicate', 'This model is already listed for this purpose.'), 'error')
+    return duplicate
+  }
+
   const addProviderModel = (profileId: string) => {
-    if (!settings || !addingModelType || !modelNameDraft.trim()) return
+    const name = modelNameDraft.trim()
+    if (!settings || !addingModelType || !name || isDuplicateModel(profileId, addingModelType, name)) return
     const profiles = (settings.provider_profiles || []).map((profile) => profile.id !== profileId
       ? profile
       : {
@@ -730,7 +740,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
           models: [...(profile.models || []), {
             id: crypto.randomUUID(),
             type: addingModelType,
-            name: modelNameDraft.trim(),
+            name,
           }],
         })
     setSettings({ ...settings, provider_profiles: profiles })
@@ -749,13 +759,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
   }
 
   const saveProviderModelName = (profileId: string, modelId: string) => {
-    if (!settings || !editingModelName.trim()) return
+    const name = editingModelName.trim()
+    if (!settings || !name || isDuplicateModel(profileId, editingModelType, name, modelId)) return
     const profiles = (settings.provider_profiles || []).map((profile) => profile.id !== profileId
       ? profile
       : {
           ...profile,
           models: (profile.models || []).map((model) => model.id === modelId
-            ? { ...model, name: editingModelName.trim(), type: editingModelType }
+            ? { ...model, name, type: editingModelType }
             : model),
         })
     setSettings({ ...settings, provider_profiles: profiles })

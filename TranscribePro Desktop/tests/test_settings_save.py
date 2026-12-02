@@ -63,6 +63,34 @@ def test_save_accepts_valid_profile():
     assert any(m.get("name") == "gpt-4" for m in saved.get("models", []))
 
 
+def test_save_merges_model_duplicates_per_provider_and_purpose(monkeypatch):
+    from copy import deepcopy
+    from config import Settings
+    from core import server
+
+    text = {"id": "first", "type": "text", "name": "openai/gpt-oss-120b"}
+    selected = {**text, "id": "selected"}
+    asr = {**text, "id": "asr", "type": "asr"}
+    profiles = [
+        {"id": "groq", "models": [{**text, "name": f" {text['name']} "}, selected, asr]},
+        {"id": "other", "models": [text]},
+    ]
+    settings = Settings(
+        provider_profiles=deepcopy(profiles), text_provider_profile="groq", text_model_id="selected",
+    )
+    assert settings.migrate_provider_models()
+    assert settings.provider_profiles[0]["models"] == [selected, asr]
+    assert not settings.migrate_provider_models()
+
+    monkeypatch.setattr(server, "settings", settings)
+    with TestClient(server.app, headers={"X-TranscribePro-Token": "secret"}) as client:
+        assert client.post("/api/settings", json={"provider_profiles": profiles}).status_code == 200
+        saved = client.get("/api/settings").json()
+    assert saved["text_model_id"] == "selected"
+    assert saved["provider_profiles"][0]["models"] == [selected, asr]
+    assert saved["provider_profiles"][1]["models"] == [text]
+
+
 def test_save_preserves_existing_api_key_when_omitted():
     """Re-saving a profile without an api_key should NOT clear the key."""
     client, settings = _make_client()

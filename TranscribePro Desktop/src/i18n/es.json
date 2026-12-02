@@ -269,6 +269,7 @@
   "settings.api.model_library": "Biblioteca de modelos",
   "settings.api.model_ok": "Modelo disponible: {model}",
   "settings.api.model_purpose": "Uso del modelo",
+  "settings.api.model_duplicate": "Este modelo ya está en la lista para este uso.",
   "settings.api.no_models": "Aún no se han añadido modelos",
   "settings.api.remove_model": "Eliminar modelo",
   "settings.api.save": "Guardar",

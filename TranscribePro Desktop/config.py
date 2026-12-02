@@ -34,7 +34,7 @@ for _dir in (CONFIG_DIR, LOGS_DIR, RECORDINGS_DIR, MODELS_DIR):
         _dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
-APP_VERSION = "1.0.48"
+APP_VERSION = "1.0.49"
 APP_NAME = "TranscribePro"
 # GitHub owner/repo for default update + support links (override with TRANSCRIBEPRO_GITHUB_REPO).
 GITHUB_REPO = (os.getenv("TRANSCRIBEPRO_GITHUB_REPO") or "Kevinlabs26/TranscribePro").strip().strip("/")
@@ -161,10 +161,14 @@ class Settings(BaseSettings):
                 return str(model["name"]).strip()
         return str(profile.get(f"{kind}_model", "")).strip()
 
-    def migrate_provider_models(self) -> bool:
-        """Import the former one-model-per-service fields into provider model lists."""
+    def migrate_provider_models(self, *, import_legacy: bool = True) -> bool:
+        """Normalize model lists and optionally import former service settings."""
         changed = False
         profiles = list(self.provider_profiles or [])
+        active_profiles = {
+            kind: self.get_provider_profile(getattr(self, f"{kind}_provider_profile"))
+            for kind in ("text", "asr", "tts")
+        }
         for profile in profiles:
             if not isinstance(profile, dict):
                 continue
@@ -177,17 +181,28 @@ class Settings(BaseSettings):
                 for model in models
                 if isinstance(model, dict) and model.get("id") and model.get("type") in {"text", "asr", "tts"} and model.get("name")
             ]
-            if normalized != models:
-                changed = True
-            for kind in ("text", "asr", "tts"):
+            # Keep the selected model ID when collapsing duplicate names.
+            unique = {}
+            for model in normalized:
+                kind = model["type"]
+                key = (kind, model["name"])
+                if key not in unique or (
+                    profile is active_profiles[kind] and model["id"] == getattr(self, f"{kind}_model_id")
+                ):
+                    unique[key] = model
+            normalized = list(unique.values())
+            for kind in active_profiles if import_legacy else ():
                 legacy = str(profile.get(f"{kind}_model", "")).strip()
                 if legacy and not any(model["type"] == kind and model["name"] == legacy for model in normalized):
                     normalized.append({"id": f"legacy-{kind}", "type": kind, "name": legacy})
-                    changed = True
+            if normalized != models:
+                changed = True
             profile["models"] = normalized
         if self.provider_profiles != profiles:
             self.provider_profiles = profiles
             changed = True
+        if not import_legacy:
+            return changed
         for kind, profile_id in (("text", self.text_provider_profile), ("asr", self.asr_provider_profile), ("tts", self.tts_provider_profile)):
             if getattr(self, f"{kind}_model_id", ""):
                 continue

@@ -267,6 +267,8 @@ def set_s(d: dict):
         validated = type(settings).model_validate(values)
     except Exception as e:
         return JSONResponse(status_code=422, content={"error": "Invalid settings"})
+    if "provider_profiles" in d:
+        validated.migrate_provider_models(import_legacy=False)
     for key in fields:
         setattr(settings, key, getattr(validated, key))
     # Offline mode pins ASR/MT/TTS to the local stack (whisper + Ollama + SAPI).

@@ -649,6 +649,7 @@
   "settings.api.model_ok": "モデルを利用できます: {model}",
   "settings.api.model_placeholder": "プロバイダーモデル ID",
   "settings.api.model_purpose": "モデル用途",
+  "settings.api.model_duplicate": "この用途ではすでにこのモデルが登録されています。",
   "settings.api.new_provider_name": "新規互換プロバイダー",
   "settings.api.no_models": "モデルはまだ追加されていません",
   "settings.api.profile_name": "プロファイル名",

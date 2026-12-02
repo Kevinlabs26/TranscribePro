@@ -649,6 +649,7 @@
   "settings.api.model_ok": "模型可用：{model}",
   "settings.api.model_placeholder": "服务商模型 ID",
   "settings.api.model_purpose": "模型用途",
+  "settings.api.model_duplicate": "这个用途下已经添加了该模型。",
   "settings.api.new_provider_name": "新服务商",
   "settings.api.no_models": "暂未添加模型",
   "settings.api.profile_name": "配置名称",

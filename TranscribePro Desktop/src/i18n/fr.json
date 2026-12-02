@@ -649,6 +649,7 @@
   "settings.api.model_ok": "Modèle disponible : {model}",
   "settings.api.model_placeholder": "ID modèle fournisseur",
   "settings.api.model_purpose": "Objectif du modèle",
+  "settings.api.model_duplicate": "Ce modèle figure déjà dans la liste pour cet usage.",
   "settings.api.new_provider_name": "Nouveau fournisseur compatible",
   "settings.api.no_models": "Aucun modèle ajouté pour l'instant",
   "settings.api.profile_name": "Nom du profil",

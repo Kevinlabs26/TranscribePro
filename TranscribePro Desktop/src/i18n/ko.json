@@ -649,6 +649,7 @@
   "settings.api.model_ok": "사용 가능한 모델: {model}",
   "settings.api.model_placeholder": "프로바이더 모델 ID",
   "settings.api.model_purpose": "모델 목적",
+  "settings.api.model_duplicate": "이 용도로 이미 추가된 모델입니다.",
   "settings.api.new_provider_name": "새 호환 프로바이더",
   "settings.api.no_models": "아직 추가된 모델이 없습니다.",
   "settings.api.profile_name": "프로필 이름",
