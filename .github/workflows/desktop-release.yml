@@ -56,15 +56,18 @@ jobs:
           python -I -m pytest tests/ -q
 
       - name: Prepare embedded Python runtime
-        run: npm run prepare:python
+        shell: pwsh
+        run: ./scripts/prepare-python-314.ps1
         continue-on-error: false
 
       - name: Prepare native helpers
-        run: npm run prepare:native
+        shell: pwsh
+        run: ./scripts/build-native-helpers.ps1
         continue-on-error: false
 
       - name: Prepare audio-only FFmpeg
-        run: npm run prepare:audio-ffmpeg
+        shell: pwsh
+        run: ./scripts/prepare-audio-ffmpeg.ps1
 
       - name: Build BYO frontend + electron
         run: npm run build:byo
