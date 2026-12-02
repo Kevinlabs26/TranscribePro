@@ -48,5 +48,5 @@ websockets>=11.0
 python-docx>=1.1.0
 
 # Tests
-pytest>=8.0.0
+pytest>=9.2.0
 pytest-asyncio>=0.23.0
