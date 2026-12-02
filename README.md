@@ -4,6 +4,8 @@ Open-source Windows app for real-time transcription and translation from your mi
 
 **[Windows x64 releases](https://github.com/Kevinlabs26/TranscribePro/releases)** · [Desktop documentation](TranscribePro%20Desktop/README.md)
 
+To install on Windows, download the `TranscribePro-Setup-<version>.exe` file from the latest release and run it.
+
 ![TranscribePro console showing live French-to-English subtitles](docs/assets/live-subtitles-en.png)
 
 ## Features
