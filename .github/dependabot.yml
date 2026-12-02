@@ -1,0 +1,30 @@
+# Dependency updates — keep the shipped Desktop runtime and CI actions current.
+version: 2
+updates:
+  # GitHub Actions used by desktop-ci / desktop-release workflows
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # Desktop frontend (Electron/React) — package-lock.json driven
+  - package-ecosystem: "npm"
+    directory: "/TranscribePro Desktop"
+    schedule:
+      interval: "weekly"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Python daemon runtime deps (requirements.txt)
+  - package-ecosystem: "pip"
+    directory: "/TranscribePro Desktop"
+    schedule:
+      interval: "weekly"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"

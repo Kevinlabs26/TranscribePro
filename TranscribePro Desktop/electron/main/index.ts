@@ -1,0 +1,377 @@
+/**
+ * TranscribePro - Electron main process entry
+ *
+ * Lifecycle:
+ *   1. app.ready → Start Python Daemon
+ *   2. Python Daemon ready → Create main window
+ * 3. Close → Stop Python Daemon → 
+ */
+
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  ipcMain,
+  shell,
+  dialog,
+} from 'electron'
+import path from 'path'
+import fs from 'fs'
+import { logger } from './logger'
+import { DAEMON_TOKEN, pythonDaemon } from './daemon';
+import { DAEMON_PORT } from '../../src/shared/constants'
+import { APP_DISPLAY_NAME } from '../../src/shared/product'
+import { trayManager } from './tray'
+import { hotkeyManager } from './hotkeys'
+import { subtitleWindowManager } from './subtitle-window'
+import { setupAutoUpdater } from './updater'
+import { isNetworkPath, isTrustedWindowSender, protectWindowNavigation } from './security'
+
+const dataDirOverride = (process.env.TRANSCRIBEPRO_DATA_DIR || '').trim()
+// Pin the existing profile before setting Electron's public application name.
+const defaultDataDir = app.isPackaged
+  ? path.join(app.getPath('appData'), 'transcribepro-desktop')
+  : path.join(app.getPath('temp'), 'transcribepro-desktop-dev')
+const dataDir = dataDirOverride ? path.resolve(dataDirOverride) : defaultDataDir
+fs.mkdirSync(dataDir, { recursive: true })
+app.setPath('userData', dataDir)
+app.setName(APP_DISPLAY_NAME)
+
+// Keep one Electron main process in both packaged and development builds.
+// Multiple dev instances share the same daemon port and would repeatedly
+// terminate each other's Python process.
+const APP_LOCK = app.requestSingleInstanceLock()
+if (!APP_LOCK) {
+  app.quit()
+  process.exit(0)
+}
+
+let mainWindow: BrowserWindow | null = null
+
+// ============================================================
+// 
+// ============================================================
+function resolveAppIcon(): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'build', 'icon.ico')
+  }
+  return path.resolve(app.getAppPath(), 'build', 'icon.ico')
+}
+
+function createMainWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 740,
+    minWidth: 1100,
+    minHeight: 640,
+    show: false,
+    frame: false,
+    backgroundColor: '#0b1120',
+    title: APP_DISPLAY_NAME,
+    icon: resolveAppIcon(),
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      additionalArguments: [`--transcribepro-daemon-token=${DAEMON_TOKEN}`],
+    },
+  })
+
+  protectWindowNavigation(mainWindow)
+  // Load web page from dev server URL in development, or fall back to packaged HTML.
+  if (!app.isPackaged && process.env.VITE_DEV_SERVER_URL) {
+    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL)
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../../../dist/index.html'))
+  }
+
+ // , 
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show()
+  })
+
+  // DevTools are noisy in Electron; opt in when debugging renderer issues.
+  if (!app.isPackaged && process.env.ELECTRON_OPEN_DEVTOOLS === '1') {
+    mainWindow.webContents.openDevTools()
+  }
+
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && (input.control || input.meta) && input.key.toLowerCase() === 'r') {
+      event.preventDefault()
+      mainWindow?.webContents.reload()
+    }
+  })
+
+  // 
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https:') || url.startsWith('http:')) {
+      shell.openExternal(url)
+    }
+    return { action: 'deny' }
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+
+ logger.info('Main window ready')
+}
+
+// ============================================================
+// IPC 
+// ============================================================
+function setupIPC(): void {
+ // ( → )
+  ipcMain.on('translation-status', (event, isReceiving: boolean, isSending: boolean) => {
+    if (!isTrustedWindowSender(event)) return
+    trayManager.updateStatus(isReceiving, isSending)
+  })
+
+ // 
+  ipcMain.on('window-minimize', (event) => { if (isTrustedWindowSender(event)) mainWindow?.minimize() })
+  ipcMain.on('window-maximize', (event) => {
+    if (!isTrustedWindowSender(event)) return
+    if (mainWindow?.isMaximized()) mainWindow.unmaximize()
+    else mainWindow?.maximize()
+  })
+  ipcMain.on('window-close', (event) => { if (isTrustedWindowSender(event)) mainWindow?.close() })
+
+ // 
+  ipcMain.on('subtitle-update', (event, direction, data) => {
+    if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return
+    if (direction === 'receive' || direction === 'send') subtitleWindowManager.sendTranslation(direction, data)
+  })
+  ipcMain.on('subtitle-window-ready', (event) => {
+    if (isTrustedWindowSender(event) && subtitleWindowManager.owns(event.sender)) subtitleWindowManager.sendCurrentSubtitles()
+  })
+
+ // Toggle floating subtitles
+  ipcMain.on('toggle-subtitle-window', (event) => {
+    if (isTrustedWindowSender(event)) subtitleWindowManager.toggle()
+  })
+  ipcMain.on('close-subtitle-window', (event) => {
+    if (isTrustedWindowSender(event) && subtitleWindowManager.owns(event.sender)) subtitleWindowManager.destroy()
+  })
+
+ // Floating window font size
+  ipcMain.on('subtitle-font-size', (event, size: number) => {
+    if (isTrustedWindowSender(event) && Number.isFinite(size)) subtitleWindowManager.setFontSize(size)
+  })
+
+  // Control floating window ignore mouse events
+  ipcMain.on('subtitle-ignore-mouse', (event, ignore: boolean) => {
+    if (isTrustedWindowSender(event) && subtitleWindowManager.owns(event.sender) && typeof ignore === 'boolean') {
+      subtitleWindowManager.setIgnoreMouse(ignore)
+    }
+  })
+
+  // Forward settings changes from the main renderer to the floating window.
+  // The renderer is responsible for shipping only the keys the floating
+  // window actually consumes (mode, font size, color, etc.) - the manager
+  // just relays the payload to the child webContents.
+  ipcMain.on('subtitle-settings', (event, data: Record<string, unknown>) => {
+    if (!isTrustedWindowSender(event)) return
+    if (data && typeof data === 'object') {
+      subtitleWindowManager.sendSettings(data)
+    }
+  })
+
+  // Reverse direction: floating window asks the main renderer to persist a
+  // settings change (e.g. user changed font size in the floating window).
+  // We route it to the MAIN window (not the floating window itself) so
+  // updateSettings can be called. The main renderer will then re-broadcast
+  // via the `subtitle-settings` channel above so both windows reflect the
+  // new value.
+  ipcMain.on('subtitle-settings-request', (event, data: Record<string, unknown>) => {
+    if (!isTrustedWindowSender(event)) return
+    if (!data || typeof data !== 'object') return
+    // Send to the main window (the one that isn't us).
+    const targetWin = BrowserWindow.getAllWindows().find(
+      (w) => !w.isDestroyed() && w.webContents.id !== event.sender.id,
+    )
+    if (targetWin) {
+      targetWin.webContents.send('subtitle-settings-request', data)
+    }
+  })
+
+ // Daemon 
+  ipcMain.handle('open-external', async (event, url: string) => {
+    if (!isTrustedWindowSender(event)) return { ok: false }
+    const raw = String(url || '').trim()
+    // http(s) for docs/releases; mailto for tips/support
+    const allowed =
+      raw.startsWith('https:') ||
+      raw.startsWith('http:') ||
+      raw.startsWith('mailto:')
+    if (!allowed) {
+      logger.warn(`openExternal blocked scheme: ${raw.slice(0, 32)}`)
+      return { ok: false }
+    }
+    try {
+      await shell.openExternal(raw)
+      return { ok: true }
+    } catch (err) {
+      logger.error(`openExternal failed: ${err}`)
+      return { ok: false }
+    }
+  })
+
+  ipcMain.handle('open-path', async (event, targetPath: string) => {
+    if (!isTrustedWindowSender(event)) return { ok: false }
+    const raw = String(targetPath || '').trim()
+    if (!raw) return { ok: false }
+    // Security: shell.openPath on a FILE executes it with user privileges.
+    // Only directories may be opened; UNC paths are rejected outright.
+    if (isNetworkPath(raw)) {
+      logger.warn(`openPath blocked UNC path: ${raw.slice(0, 32)}`)
+      return { ok: false }
+    }
+    try {
+      // Create folder if missing (Windows Explorer cannot open a non-existent path).
+      try {
+        if (!fs.existsSync(raw)) {
+          fs.mkdirSync(raw, { recursive: true })
+        }
+      } catch (mkdirErr) {
+        logger.warn(`openPath mkdir failed: ${mkdirErr}`)
+      }
+      const st = fs.statSync(raw)
+      if (!st.isDirectory()) {
+        logger.warn(`openPath blocked non-directory target: ${raw.slice(0, 64)}`)
+        return { ok: false }
+      }
+      const err = await shell.openPath(raw)
+      if (err) {
+        logger.error(`openPath failed: ${err}`)
+        return { ok: false, error: err }
+      }
+      return { ok: true }
+    } catch (err) {
+      logger.error(`openPath exception: ${err}`)
+      return { ok: false }
+    }
+  })
+
+  ipcMain.handle('daemon-status', (event) => isTrustedWindowSender(event) ? ({
+    running: pythonDaemon.isRunning,
+    port: DAEMON_PORT,
+  }) : { running: false })
+
+ // Daemon
+  ipcMain.handle('daemon-restart', async (event) => {
+    if (!isTrustedWindowSender(event)) return { ok: false }
+    await pythonDaemon.restart()
+    return { ok: true }
+  })
+
+  ipcMain.handle('hotkey-get-bindings', (event) => {
+    if (!isTrustedWindowSender(event)) return []
+    return hotkeyManager.getBindings()
+  })
+
+  ipcMain.handle('hotkey-update-bindings', async (event, bindings: { accelerator: string; action: string; description: string }[]) => {
+    if (!isTrustedWindowSender(event) || !Array.isArray(bindings)) return { ok: false }
+    hotkeyManager.registerAll(bindings)
+    return { ok: true }
+  })
+
+  /** Re-read settings.json and re-register global shortcuts (no app restart). */
+  ipcMain.handle('hotkey-reload-from-settings', async (event) => {
+    if (!isTrustedWindowSender(event)) return { ok: false }
+    hotkeyManager.registerAll()
+    return { ok: true, bindings: hotkeyManager.getBindings() }
+  })
+}
+
+// ============================================================
+// 
+// ============================================================
+
+// : 
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
+  }
+})
+
+app.whenReady().then(async () => {
+  logger.info('Electron ready')
+
+  Menu.setApplicationMenu(null)
+
+  // 1. Python Daemon
+  try {
+    await pythonDaemon.start()
+    logger.info('Python Daemon ready')
+  } catch (err) {
+    logger.error(`Python Daemon failed: ${err}`)
+  }
+
+  // 2. Main window
+  createMainWindow()
+
+  // Surface hard daemon failures after auto-restart budget is exhausted
+  pythonDaemon.onFailure((info) => {
+    logger.error(`Daemon hard failure: ${info.message}`)
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('daemon-failed', info)
+      mainWindow.show()
+      mainWindow.focus()
+    }
+    dialog.showErrorBox('TranscribePro engine stopped', info.message)
+  })
+
+  // 3. Tray
+  trayManager.init(mainWindow!)
+
+  // 4. Global hotkeys
+  hotkeyManager.init(mainWindow!)
+  hotkeyManager.registerAll()
+
+  // 5. IPC
+  setupIPC()
+
+  // 6. Optional electron-updater (packaged + feed configured)
+  setupAutoUpdater(() => mainWindow)
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createMainWindow()
+    }
+  })
+})
+
+// Close (macOS )
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit()
+  }
+})
+
+// 
+let quitStarted = false
+app.on('before-quit', (event) => {
+  if (quitStarted) return
+  event.preventDefault()
+  quitStarted = true
+  void (async () => {
+ logger.info(', ...')
+
+ // 
+  hotkeyManager.destroy()
+
+ // Close
+  subtitleWindowManager.destroy()
+
+  // Stop Python Daemon
+  await pythonDaemon.stop()
+
+ // 
+ trayManager.destroy()
+
+ logger.info('Electron quit complete')
+    app.quit()
+  })()
+})

@@ -1,0 +1,54 @@
+{
+  "name": "transcribepro-desktop",
+  "version": "1.0.47",
+  "description": "TranscribePro - Real-time Speech Transcription and Translation",
+  "author": "TranscribePro",
+  "main": "dist-electron/electron/main/index.js",
+  "scripts": {
+    "dev": "npm run build && npx vite --port 5175",
+    "dev:web": "npx vite --port 5175",
+    "electron": "npm run prepare:native && npx electron .",
+    "build": "vite build --mode byo",
+    "build:byo": "vite build --mode byo",
+    "prepare:python": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-python-314.ps1",
+    "prepare:native": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-native-helpers.ps1",
+    "prepare:audio-ffmpeg": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-audio-ffmpeg.ps1",
+    "dist": "npm run build && npm run prepare:python && npm run prepare:native && npm run prepare:audio-ffmpeg && npx electron-builder",
+    "dist:byo": "npm run dist",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.electron.json",
+    "test:unit": "vitest run",
+    "test": "npm run prepare:python && .runtime\\python314\\python.exe -I -m pytest tests/ -v --basetemp .pytest-tmp",
+    "smoke": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-preflight.ps1",
+    "preflight": "npm run smoke",
+    "icons": "python scripts/generate-app-icons.py"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.9",
+    "opencc-js": "^1.4.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^7.18.5",
+    "react-window": "^1.8.10",
+    "reconnecting-websocket": "^4.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@types/react-window": "^1.8.8",
+    "@vitejs/plugin-react": "^5.2.0",
+    "concurrently": "^8.2.2",
+    "electron": "^44.10.2",
+    "electron-builder": "^26.17.0",
+    "typescript": "^5.5.4",
+    "vite": "^8.3.7",
+    "vite-plugin-electron": "^1.1.2",
+    "vite-plugin-electron-renderer": "^1.0.0",
+    "vitest": "^5.0.3",
+    "wait-on": "^7.2.0"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.0",
+    "tar": "7.5.24"
+  }
+}

@@ -1,0 +1,692 @@
+/**
+ * TranscribePro - Main app component
+ *
+ * Layout:
+ *   ┌─────────────────────────────────────────────────────┐
+ *   │  TitleBar (36px)                                    │
+ *   ├──────┬──────────────────────────────────────────────┤
+ *   │      │  ConsolePage                                 │
+ *   │ Sid  │  ┌─ ControlCard ──────────────────────────┐  │
+ * │ ebar │ │ Receive / Send + │ │
+ *   │ (48  │  └────────────────────────────────────────┘  │
+ *   │ px)  │  ┌─ SubtitlePanel ────────────────────────┐  │
+ * │ │ │ (to accommodate) │ │
+ *   │      │  └────────────────────────────────────────┘  │
+ *   ├──────┴──────────────────────────────────────────────┤
+ *   │  WS Status Bar (28px)                               │
+ *   └─────────────────────────────────────────────────────┘
+ */
+
+import React, { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
+import { createHashRouter, RouterProvider, matchPath, Routes, Route, useNavigate, useLocation } from 'react-router-dom'
+import { ConsolePage } from './pages/ConsolePage'
+import { HistoryPage } from './pages/HistoryPage'
+import { RecordingsPage } from './pages/RecordingsPage'
+import { GlossaryPage } from './pages/GlossaryPage'
+import { SettingsPage } from './pages/SettingsPage'
+import { ByoSupportPage } from './pages/ByoSupportPage'
+import { StatsPage } from './pages/StatsPage'
+import { APP_DISPLAY_NAME, APP_VERSION } from './shared/product'
+import { applyTheme } from './shared/theme'
+import {
+  BookIcon, LogoIcon, RecordIcon, HistoryIcon, SettingsIcon,
+  ChartIcon, MicIcon, MinusIcon, MaximizeIcon, CloseIcon, RefreshIcon,
+} from './components/Icons'
+import { useWebSocket } from './hooks/useWebSocket'
+import { api } from './api/client'
+import type { Direction, StatusData, WSEvent, SubtitleEntry, SubtitleCopyProgress, TranslationResult, SpeechOutputData } from './types'
+
+/* () */
+const TitleBar: React.FC = () => {
+  const { t } = useTranslation()
+  return (
+  <div className="title-bar">
+    <div className="tb-left">
+      <LogoIcon size={16} />
+      <span className="tb-name">{APP_DISPLAY_NAME}</span>
+      <span className="tb-ver">v{APP_VERSION}</span>
+    </div>
+    <div className="tb-spacer" />
+    <div className="tb-right">
+      <button type="button" className="tb-win-btn" aria-label={t('window.minimize', 'Minimize')} title={t('window.minimize', 'Minimize')} onClick={() => { if (window.electronAPI?.minimize) window.electronAPI.minimize(); else window.close() }}><MinusIcon size={10} /></button>
+      <button type="button" className="tb-win-btn" aria-label={t('window.maximize', 'Maximize or restore')} title={t('window.maximize', 'Maximize or restore')} onClick={() => { if (window.electronAPI?.maximize) window.electronAPI.maximize(); else window.close() }}><MaximizeIcon size={10} /></button>
+      <button type="button" className="tb-win-btn tb-close" aria-label={t('window.close', 'Close window')} title={t('window.close', 'Close window')} onClick={() => { if (window.electronAPI?.close) window.electronAPI.close(); else window.close() }}><CloseIcon size={10} /></button>
+    </div>
+  </div>
+  )
+}
+
+type NavItem = {
+  key: string
+  path: string
+  icon: React.FC<{ size?: number }>
+  label: string
+  /** Paths that should highlight this item (e.g. console covers / and /send) */
+  match?: (path: string) => boolean
+}
+
+/** Primary sidebar: frequent destinations, one click. */
+const PRIMARY_NAV: NavItem[] = [
+  {
+    key: 'console',
+    path: '/',
+    icon: MicIcon,
+    label: 'Console',
+    match: (path) => path === '/' || path === '/send',
+  },
+  { key: 'history', path: '/history', icon: HistoryIcon, label: 'History' },
+  { key: 'glossary', path: '/glossary', icon: BookIcon, label: 'Glossary' },
+  { key: 'recordings', path: '/recordings', icon: RecordIcon, label: 'Recordings' },
+  { key: 'stats', path: '/stats', icon: ChartIcon, label: 'Stats' },
+]
+
+const isNavActive = (item: NavItem, currentPath: string) =>
+  item.match ? item.match(currentPath) : currentPath === item.path
+
+interface SidebarProps {
+  currentPath: string
+  onNavigate: (path: string) => void
+  connected: boolean
+  onRestartDaemon: () => void
+  showLabels: boolean
+}
+
+const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate, connected, onRestartDaemon, showLabels }) => {
+  const { t, locale, setLocale } = useTranslation()
+  const { toast } = useFeedback()
+  const [localMenuOpen, setLocalMenuOpen] = useState(false)
+  const [aboutOpen, setAboutOpen] = useState(false)
+  const [quickMenu, setQuickMenu] = useState<'language' | 'theme' | null>(null)
+  const [theme, setTheme] = useState(
+    () => (document.documentElement.getAttribute('data-theme-pref') as 'dark' | 'light' | 'system') || 'dark',
+  )
+  // Tracks the in-flight setLanguage / setAppTheme requests so that when
+  // the user clicks two language/theme items in quick succession, only the
+  // LAST response decides the rollback target. The previous implementation
+  // snapshotted `previousLocale = locale` at call time, so the second
+  // click captured the first click's optimistic value and a failed first
+  // call would rewind to the wrong language after the second call had
+  // already moved past it.
+  const localeRequestSeq = useRef(0)
+  const themeRequestSeq = useRef(0)
+  const localMenuRef = useRef<HTMLDivElement>(null)
+  const navItems = [...PRIMARY_NAV, { key: 'support', path: '/support', icon: BookIcon, label: 'About' }]
+  useEffect(() => {
+    const onTheme = (event: Event) => {
+      const detail = (event as CustomEvent<{ preference: 'dark' | 'light' | 'system' }>).detail
+      if (detail?.preference) setTheme(detail.preference)
+    }
+    window.addEventListener('app-theme-change', onTheme)
+    return () => window.removeEventListener('app-theme-change', onTheme)
+  }, [])
+
+  useEffect(() => {
+    if (!localMenuOpen) return
+    const closeMenu = (event: MouseEvent) => {
+      if (!localMenuRef.current?.contains(event.target as Node)) {
+        setLocalMenuOpen(false)
+        setQuickMenu(null)
+      }
+    }
+    document.addEventListener('mousedown', closeMenu)
+    return () => document.removeEventListener('mousedown', closeMenu)
+  }, [localMenuOpen])
+
+  const setLanguage = async (language: 'zh' | 'en' | 'ja' | 'ko' | 'fr' | 'es') => {
+    // Snapshot the previous locale so we can roll back if the daemon
+    // rejects the save. Without rollback, the user sees French in the
+    // current session, but on next launch the language reverts to the
+    // previous one with no explanation.
+    //
+    // Important: snapshot at call time but only honor the rollback if
+    // this is still the latest in-flight request. Otherwise a slow
+    // first response could rewind the UI after a faster second click
+    // had already moved on to a new language.
+    const previousLocale = locale
+    const seq = ++localeRequestSeq.current
+    setLocale(language)
+    try {
+      await api.updateSettings({ app_language: language })
+    } catch (error) {
+      console.error('Failed to save app_language setting:', error)
+      if (localeRequestSeq.current === seq) {
+        setLocale(previousLocale)
+        const reason = error instanceof Error ? error.message : String(error)
+        toast(
+          t('app.setting_save_failed', 'Could not save your language choice ({reason}). The previous language will be restored.', { reason }),
+          'error',
+        )
+      }
+    }
+    setQuickMenu(null)
+    setLocalMenuOpen(false)
+  }
+
+  const setAppTheme = async (nextTheme: 'dark' | 'light' | 'system') => {
+    const previousTheme = theme
+    const seq = ++themeRequestSeq.current
+    setTheme(nextTheme)
+    applyTheme(nextTheme)
+    try {
+      await api.updateSettings({ app_theme: nextTheme })
+    } catch (error) {
+      console.error('Failed to save app_theme setting:', error)
+      if (themeRequestSeq.current === seq) {
+        setTheme(previousTheme)
+        applyTheme(previousTheme)
+        const reason = error instanceof Error ? error.message : String(error)
+        toast(
+          t('app.theme_save_failed', 'Could not save your theme choice ({reason}). The previous theme will be restored.', { reason }),
+          'error',
+        )
+      }
+    }
+    setQuickMenu(null)
+    setLocalMenuOpen(false)
+  }
+  return (
+  <div className={`sidebar ${showLabels ? 'sidebar--expanded' : ''}`}>
+    <div className="sidebar-nav" role="navigation" aria-label={t('sidebar.nav', 'Main navigation')}>
+      {navItems.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          className={`sidebar-btn ${isNavActive(item, currentPath) ? 'active' : ''}`}
+          onClick={() => onNavigate(item.path)}
+          title={t(`sidebar.${item.key}`, item.label)}
+          aria-current={isNavActive(item, currentPath) ? 'page' : undefined}
+        >
+          <item.icon size={18} />
+          {showLabels && <span className="sidebar-label">{t(`sidebar.${item.key}`, item.label)}</span>}
+        </button>
+      ))}
+    </div>
+    <div className="sidebar-footer">
+      {localMenuOpen && <div className="sidebar-local-popover" ref={localMenuRef}>
+        <div className="sidebar-local-menu">
+          <button type="button" onClick={() => setQuickMenu((menu) => menu === 'language' ? null : 'language')}>{t('menu.ui_language', 'Interface language')} <span>›</span></button>
+          <button type="button" onClick={() => setQuickMenu((menu) => menu === 'theme' ? null : 'theme')}>{t('menu.ui_theme', 'Interface theme')} <span>›</span></button>
+          <div className="sidebar-local-menu-sep" />
+          <button
+            type="button"
+            onMouseEnter={() => setQuickMenu(null)}
+            onClick={() => {
+              setLocalMenuOpen(false)
+              setQuickMenu(null)
+              setAboutOpen(true)
+            }}
+          >
+            {t('menu.about', 'About TranscribePro')} <span>v{APP_VERSION}</span>
+          </button>
+        </div>
+        {quickMenu === 'language' && <div className="sidebar-quick-menu">
+          {[['zh', '中文简体'], ['en', 'English'], ['ja', '日本語'], ['ko', '한국어'], ['fr', 'Français'], ['es', 'Español']].map(([value, label]) => <button type="button" key={value} onClick={() => setLanguage(value as 'zh' | 'en' | 'ja' | 'ko' | 'fr' | 'es')}>{label}<span>{locale === value && '✓'}</span></button>)}
+        </div>}
+        {quickMenu === 'theme' && <div className="sidebar-quick-menu">
+          {([
+            ['dark', t('settings.general.theme_dark', 'Dark')],
+            ['light', t('settings.general.theme_light', 'Light')],
+            ['system', t('settings.general.theme_system', 'System')],
+          ] as const).map(([value, label]) => <button type="button" key={value} onClick={() => setAppTheme(value)}>{label}<span>{theme === value && '✓'}</span></button>)}
+        </div>}
+      </div>}
+      <button
+        type="button"
+        className={`sidebar-local ${localMenuOpen ? 'is-open' : ''}`}
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={() => { setLocalMenuOpen((open) => !open); setQuickMenu(null) }}
+        title={
+          connected
+              ? t('menu.engine_connected', 'Local mode: engine connected')
+              : t('menu.engine_disconnected', 'Local mode: engine disconnected')
+        }
+      >
+        <span className="sidebar-avatar" aria-hidden="true">T</span>
+        {showLabels && (
+          <span className="sidebar-local-text">
+            <strong>{t('menu.local_mode', '本地模式')}</strong>
+            <small>{t('menu.on_device', '本机运行')}</small>
+          </span>
+        )}
+      </button>
+      <button type="button" className={`sidebar-btn sidebar-settings ${currentPath === '/settings' ? 'active' : ''}`} onClick={() => onNavigate('/settings')} title={t('sidebar.settings', 'Settings')}>
+        <SettingsIcon size={16} />
+        {showLabels && <span className="sidebar-label">{t('sidebar.settings', 'Settings')}</span>}
+      </button>
+      <div className="sidebar-daemon" title={connected ? t('menu.engine_connected', 'Engine connected') : t('menu.engine_disconnected', 'Engine disconnected')}>
+        <span className={`sbd-dot ${connected ? 'on' : 'off'}`} />
+        {!connected && (
+          <button
+            type="button"
+            className="sbd-restart"
+            onClick={onRestartDaemon}
+            title={t('errors.reconnect', 'Reconnect')}
+            aria-label={t('errors.reconnect', 'Reconnect')}
+          >
+            <RefreshIcon size={12} />
+          </button>
+        )}
+      </div>
+    </div>
+    <AboutDialog
+      open={aboutOpen}
+      onClose={() => setAboutOpen(false)}
+      onOpenSettings={(tab) => onNavigate(tab ? `/settings?tab=${tab}` : '/settings')}
+    />
+  </div>
+  )
+}
+
+const AppShell: React.FC = () => {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const { toast } = useFeedback()
+  const [connected, setConnected] = useState(false)
+  const [daemonHardFail, setDaemonHardFail] = useState<string | null>(null)
+  const [diagBusy, setDiagBusy] = useState(false)
+  const [diagHint, setDiagHint] = useState('')
+  const [showSidebarLabels, setShowSidebarLabels] = useState(false)
+  const [showOnboarding, setShowOnboarding] = useState(false)
+  // Support page for BYO keeps the main chrome (sidebar); settings is full workspace.
+  const isSettingsWorkspace = Boolean(matchPath('/settings', location.pathname))
+  const { t, setLocale } = useTranslation()
+  const translationStatus = useRef<Record<Direction, StatusData>>({
+    receive: { direction: 'receive', status: 'Stopped', running: false },
+    send: { direction: 'send', status: 'Stopped', running: false },
+  })
+  const [streamStatus, setStreamStatus] = useState(translationStatus.current)
+  const [speechOutput, setSpeechOutput] = useState<SpeechOutputData | null>(null)
+  const [subtitleSplitView, setSubtitleSplitView] = useState(false)
+  // Keep live subtitles at app scope so navigating away from the console does
+  // not unmount the only copy of the active session's transcript.
+  const liveSubtitleMaps = useRef<Record<Direction, Map<number, SubtitleEntry>>>({
+    receive: new Map(),
+    send: new Map(),
+  })
+  const [liveSubtitles, setLiveSubtitles] = useState<Record<Direction, SubtitleEntry[]>>({
+    receive: [],
+    send: [],
+  })
+  const [copyProgress, setCopyProgress] = useState<Record<Direction, SubtitleCopyProgress>>({
+    receive: { scope: 0, through: 0 },
+    send: { scope: 0, through: 0 },
+  })
+  const resetLiveSubtitles = useCallback((direction: Direction) => {
+    liveSubtitleMaps.current[direction].clear()
+    window.electronAPI?.sendSubtitleUpdate(direction, null)
+    setLiveSubtitles((prev) => ({ ...prev, [direction]: [] }))
+    setCopyProgress((prev) => ({ ...prev, [direction]: { scope: prev[direction].scope + 1, through: 0 } }))
+  }, [])
+  const markSubtitlesCopied = useCallback((direction: Direction, scope: number, through: number) => {
+    setCopyProgress((prev) => {
+      const current = prev[direction]
+      if (current.scope !== scope || through <= current.through) return prev
+      return { ...prev, [direction]: { scope, through } }
+    })
+  }, [])
+  const handleDaemonEvent = useCallback((event: WSEvent) => {
+    window.dispatchEvent(new CustomEvent('transcribepro-ws', { detail: event }))
+    if (event.type === 'speech_output') {
+      const { status, sentence_id } = event.data
+      setSpeechOutput(event.data)
+      const map = liveSubtitleMaps.current.send
+      let updated = false
+      if (sentence_id != null) {
+        const entry = map.get(sentence_id)
+        if (entry && entry.speechStatus !== status) {
+          map.set(sentence_id, { ...entry, speechStatus: status })
+          updated = true
+        }
+      } else if (status === 'cancelled') {
+        for (const [id, entry] of map) {
+          if (entry.speechStatus === 'queued' || entry.speechStatus === 'synthesizing' || entry.speechStatus === 'playing') {
+            map.set(id, { ...entry, speechStatus: status })
+            updated = true
+          }
+        }
+      }
+      if (updated) {
+        const send = Array.from(map.values())
+        setLiveSubtitles(prev => ({ ...prev, send }))
+      }
+    }
+    if (event.type === 'status') {
+      const direction = event.data.direction as Direction
+      const previousStatus = translationStatus.current[direction]
+      if (event.data.status === 'Running' && (!previousStatus.running || previousStatus.status === 'Stopping')) {
+        if (direction === 'send') setSpeechOutput(null)
+        if (!previousStatus.text_only) resetLiveSubtitles(direction)
+      }
+      translationStatus.current = {
+        ...translationStatus.current,
+        [event.data.direction]: event.data,
+      }
+      setStreamStatus(translationStatus.current)
+      window.electronAPI?.setTranslationStatus(
+        translationStatus.current.receive.running,
+        translationStatus.current.send.running,
+      )
+    }
+    if (event.type === 'translation') {
+      const result = event.data as TranslationResult
+      const direction = result.direction as Direction
+      const map = liveSubtitleMaps.current[direction]
+      const previous = map.get(result.sentence_id)
+      const entry: SubtitleEntry = {
+        sentenceId: result.sentence_id,
+        sourceText: result.source_text || previous?.sourceText || '',
+        translatedText: result.text || previous?.translatedText || '',
+        isFinal: result.is_final ?? true,
+        speakerId: result.speaker_id ?? previous?.speakerId ?? 0,
+        timestamp: previous?.timestamp ?? new Date().toLocaleTimeString('zh-CN', {
+          hour: '2-digit', minute: '2-digit', second: '2-digit',
+        }),
+        startMs: result.start_ms ?? previous?.startMs,
+        endMs: result.end_ms ?? previous?.endMs,
+        speechStatus: previous?.speechStatus,
+        translationFailed: result.translation_failed,
+        inputKind: result.input_kind ?? previous?.inputKind,
+      }
+      map.set(result.sentence_id, entry)
+      setLiveSubtitles((prev) => ({ ...prev, [direction]: Array.from(liveSubtitleMaps.current[direction].values()) }))
+      window.electronAPI?.sendSubtitleUpdate(direction, {
+        sourceText: entry.sourceText,
+        translatedText: entry.translatedText,
+        isFinal: entry.isFinal,
+      })
+    }
+  }, [resetLiveSubtitles])
+  const { connect, send: sendCommand } = useWebSocket({
+    autoReconnect: true,
+    onEvent: handleDaemonEvent,
+  })
+
+  useEffect(() => {
+    const onSubtitleClear = (event: Event) => {
+      const direction = (event as CustomEvent<{ direction?: Direction }>).detail?.direction
+      const targets: Direction[] = direction ? [direction] : ['receive', 'send']
+      targets.forEach(resetLiveSubtitles)
+    }
+    window.addEventListener('subtitle-clear', onSubtitleClear)
+    return () => window.removeEventListener('subtitle-clear', onSubtitleClear)
+  }, [resetLiveSubtitles])
+
+  useEffect(() => { connect() }, [connect])
+
+ // Checking
+  useEffect(() => {
+    const check = async () => {
+      try {
+        setConnected(await api.healthCheck())
+      } catch { setConnected(false) }
+    }
+    check()
+    const timer = setInterval(check, 8000)
+    return () => clearInterval(timer)
+  }, [])
+
+ // + 
+  useEffect(() => {
+    if (!connected) return
+    api.getSettings()
+      .then((data) => {
+        const themePref = (data.app_theme || 'dark') as 'dark' | 'light' | 'system'
+        applyTheme(themePref)
+        const lang = data.app_language || 'zh'
+        const allowed = ['zh', 'en', 'ja', 'ko', 'fr', 'es']
+        if (allowed.includes(lang)) setLocale(lang as any)
+        setShowSidebarLabels(data.sidebar_show_labels ?? false)
+        // Onboarding flow
+        // Show first-run wizard until explicitly completed
+        if (!data.tutorial_completed) setShowOnboarding(true)
+      })
+      .catch(() => {})
+  }, [connected, setLocale])
+
+  useEffect(() => {
+    const handleSidebarLabels = (event: Event) => setShowSidebarLabels(Boolean((event as CustomEvent<boolean>).detail))
+    window.addEventListener('sidebar-labels-change', handleSidebarLabels)
+    return () => window.removeEventListener('sidebar-labels-change', handleSidebarLabels)
+  }, [])
+
+  // Settings page toggled the live-captions checkbox; forward as a WS
+  // command so the running pipeline (re)attaches its streaming tap
+  // without a session restart.
+  useEffect(() => {
+    const handleLiveCaptions = (_event: Event) => {
+      sendCommand({ command: 'toggle_live_captions' })
+    }
+    window.addEventListener('live-captions-toggle', handleLiveCaptions)
+    return () => window.removeEventListener('live-captions-toggle', handleLiveCaptions)
+  }, [sendCommand])
+
+  // Settings that the floating subtitle window cares about (mode, font
+  // size, colour, opacity). Forwarded via IPC so the floating window does
+  // not have to poll the daemon. Works whether the floating window is
+  // already open or opens later - the push is fire-and-forget.
+  useEffect(() => {
+    const handleSubtitleSettings = (event: Event) => {
+      const detail = (event as CustomEvent<Record<string, unknown>>).detail
+      if (detail && typeof detail === 'object' && window.electronAPI?.sendSubtitleSettings) {
+        window.electronAPI.sendSubtitleSettings(detail)
+      }
+    }
+    window.addEventListener('subtitle-settings-change', handleSubtitleSettings)
+    return () => window.removeEventListener('subtitle-settings-change', handleSubtitleSettings)
+  }, [])
+
+  // Reverse direction: the floating window changed a control. The main
+  // renderer persists it via updateSettings (the same path the settings
+  // page uses). The SettingsPage.onSettingsSaved event then re-broadcasts
+  // via the handler above so both windows stay in sync.
+  useEffect(() => {
+    const unsub = window.electronAPI?.onSubtitleSettingsRequest?.((data) => {
+      if (!data || typeof data !== 'object') return
+      // Sanity check: only accept the keys we know about. Prevents the
+      // floating window from clobbering unrelated settings.
+      const allowed: ReadonlyArray<string> = [
+        'subtitle_mode',
+        'subtitle_floating_font_size',
+        'subtitle_color',
+        'subtitle_opacity',
+      ]
+      const patch: Record<string, unknown> = {}
+      for (const k of allowed) {
+        if (k in data) patch[k] = (data as Record<string, unknown>)[k]
+      }
+      if (Object.keys(patch).length === 0) return
+      api.updateSettings(patch as any).then(() => {
+        // Re-broadcast through the same window event the SettingsPage
+        // uses; the listener above forwards to the floating window.
+        window.dispatchEvent(
+          new CustomEvent('subtitle-settings-change', { detail: patch }),
+        )
+      }).catch((error: any) => {
+        // The floating window already updated its UI; if the daemon
+        // rejects the save, surface the failure so the user can tell
+        // that the change will not persist across restart.
+        const reason = String(error?.message || error || 'unknown error')
+        console.error('Failed to save subtitle settings from floating window:', error)
+        toast(
+          t('app.subtitle_setting_save_failed', 'Could not save subtitle setting ({reason}). Change will be lost on restart.', { reason }),
+          'error',
+        )
+      })
+    })
+    return () => { unsub?.() }
+  }, [])
+
+  // Keep system theme in sync when OS preference changes
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = () => {
+      const pref = document.documentElement.getAttribute('data-theme-pref') as 'dark' | 'light' | 'system' | null
+      if (pref === 'system') applyTheme('system')
+    }
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  const handleNavigate = (path: string) => {
+    navigate(path, path.startsWith('/settings') ? { state: { returnTo: location.pathname } } : undefined)
+  }
+
+  /** Primary nav pages already have sidebar — no redundant "back" chrome */
+  const pageShell = (page: React.ReactNode) => (
+    <div className="page-shell">{page}</div>
+  )
+
+  const handleRestartDaemon = async () => {
+    setDaemonHardFail(null)
+    setDiagHint('')
+    if (window.electronAPI) await window.electronAPI.restartDaemon()
+  }
+
+  const handleCopyDiagnostics = async () => {
+    setDiagBusy(true)
+    setDiagHint('')
+    try {
+      const pack = await api.getDiagnostics()
+      await navigator.clipboard.writeText(JSON.stringify(pack, null, 2))
+      setDiagHint(t('errors.diagnostics_copied', 'Diagnostics copied to clipboard'))
+    } catch {
+      setDiagHint(t('errors.diagnostics_failed', 'Could not copy diagnostics'))
+    } finally {
+      setDiagBusy(false)
+      setTimeout(() => setDiagHint(''), 4000)
+    }
+  }
+
+  useEffect(() => {
+    if (!window.electronAPI) return
+    const handleAction = (action: string) => {
+      if (action === 'toggle_subtitle') window.electronAPI?.toggleSubtitleWindow()
+      else if (['toggle_receive', 'toggle_send', 'toggle_all'].includes(action)) sendCommand({ command: action })
+    }
+    const unsubTray = window.electronAPI.onTrayAction(handleAction)
+    const unsubHotkey = window.electronAPI.onHotkeyAction(handleAction)
+    const unsubFail = window.electronAPI.onDaemonFailed?.((info) => {
+      setDaemonHardFail(info.message)
+      setConnected(false)
+    })
+    return () => {
+      unsubTray()
+      unsubHotkey()
+      unsubFail?.()
+    }
+  }, [sendCommand])
+
+  const consoleProps = {
+    streamStatus,
+    speechOutput,
+    sendCommand,
+    subtitleEntries: liveSubtitles,
+    copyProgress,
+    onCopyProgress: markSubtitlesCopied,
+    subtitleSplitView,
+    onToggleSubtitleSplitView: () => setSubtitleSplitView(open => !open),
+  }
+
+  return (
+    <div className="app">
+      <TitleBar />
+      <div className="app-body">
+        {!isSettingsWorkspace && <Sidebar
+          currentPath={location.pathname}
+          onNavigate={handleNavigate}
+          connected={connected}
+          onRestartDaemon={handleRestartDaemon}
+          showLabels={showSidebarLabels}
+        />}
+        <main className={`main-area ${location.pathname === '/' || location.pathname === '/send' ? 'main-area--console' : ''}`}>
+          {(!connected || daemonHardFail) && (
+            <div className={`conn-banner ${daemonHardFail ? 'conn-banner--danger' : ''}`} role="alert">
+              <div className="conn-banner-text">
+                <strong>
+                  {daemonHardFail
+                    ? t('errors.engine_crashed', 'Local engine stopped')
+                    : t('errors.engine_disconnected', 'Engine disconnected')}
+                </strong>
+                <span>
+                  {daemonHardFail
+                    || t('errors.engine_disconnected_hint', 'Realtime translation needs the local engine. Retry or restart the app.')}
+                  {diagHint ? ` · ${diagHint}` : ''}
+                </span>
+              </div>
+              <div className="conn-banner-actions">
+                <button
+                  type="button"
+                  className="conn-retry conn-retry--ghost"
+                  disabled={diagBusy}
+                  onClick={() => void handleCopyDiagnostics()}
+                >
+                  {diagBusy
+                    ? '…'
+                    : t('errors.action_diagnostics', 'Copy diagnostics')}
+                </button>
+                <button type="button" className="conn-retry" onClick={() => void handleRestartDaemon()}>
+                  {t('errors.reconnect', 'Reconnect')}
+                </button>
+              </div>
+            </div>
+          )}
+          <Routes>
+            <Route path="/" element={<ConsolePage {...consoleProps} streamType="receive" />} />
+            <Route path="/send" element={<ConsolePage {...consoleProps} streamType="send" />} />
+            <Route path="/recordings" element={pageShell(<RecordingsPage />)} />
+            <Route path="/glossary" element={pageShell(<GlossaryPage />)} />
+            <Route path="/history" element={pageShell(<HistoryPage />)} />
+            <Route path="/stats" element={pageShell(<StatsPage />)} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/billing" element={pageShell(<ByoSupportPage />)} />
+            <Route path="/support" element={pageShell(<ByoSupportPage />)} />
+          </Routes>
+        </main>
+      </div>
+      {showOnboarding && <OnboardingFlow onComplete={() => setShowOnboarding(false)} />}
+    </div>
+  )
+}
+
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { OnboardingFlow } from './components/OnboardingFlow'
+import { FeedbackProvider, useFeedback } from './components/AppFeedback'
+import { AboutDialog } from './components/AboutDialog'
+import { I18nProvider, useTranslation, Locale } from './i18n'
+import { SubtitleWindowPage } from './pages/SubtitleWindowPage'
+
+const AppContent: React.FC = () => {
+  const location = useLocation()
+  const isSubtitle = Boolean(matchPath('/subtitle', location.pathname))
+
+  if (isSubtitle) {
+    return (
+      <Routes>
+        <Route path="/subtitle" element={<SubtitleWindowPage />} />
+      </Routes>
+    )
+  }
+
+  return <AppShell />
+}
+
+const LocalizedErrorBoundary: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const { t } = useTranslation()
+  return <ErrorBoundary t={t}>{children}</ErrorBoundary>
+}
+
+const appRouter = createHashRouter([{
+  path: '*', element: <LocalizedErrorBoundary><AppContent /></LocalizedErrorBoundary>,
+}])
+
+const App: React.FC = () => (
+  <I18nProvider>
+    <LocalizedErrorBoundary>
+      <FeedbackProvider>
+        <RouterProvider router={appRouter} />
+      </FeedbackProvider>
+    </LocalizedErrorBoundary>
+  </I18nProvider>
+)
+
+export default App

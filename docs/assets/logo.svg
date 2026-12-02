@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 40" fill="none" role="img" aria-label="TranscribePro">
+  <defs>
+    <linearGradient id="logoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#7c3aed"/>
+      <stop offset="100%" style="stop-color:#3b82f6"/>
+    </linearGradient>
+  </defs>
+  <!-- Mic icon -->
+  <g transform="translate(2, 4)">
+    <rect x="9" y="2" width="14" height="18" rx="7" stroke="url(#logoGrad)" stroke-width="2.5" fill="none"/>
+    <rect x="12" y="15" width="8" height="4" rx="2" stroke="url(#logoGrad)" stroke-width="2" fill="none"/>
+    <line x1="16" y1="21" x2="16" y2="28" stroke="url(#logoGrad)" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="8" y1="28" x2="24" y2="28" stroke="url(#logoGrad)" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M30 10 Q34 16 30 22" stroke="url(#logoGrad)" stroke-width="1.8" stroke-linecap="round" fill="none" opacity="0.6"/>
+    <path d="M35 6 Q40 16 35 26" stroke="url(#logoGrad)" stroke-width="1.8" stroke-linecap="round" fill="none" opacity="0.4"/>
+    <path d="M40 2 Q46 16 40 30" stroke="url(#logoGrad)" stroke-width="1.8" stroke-linecap="round" fill="none" opacity="0.25"/>
+  </g>
+  <!-- Wordmark: TranscribePro -->
+  <text
+    x="54"
+    y="27"
+    font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+    font-size="18"
+    font-weight="700"
+    letter-spacing="-0.4"
+  >
+    <tspan fill="#111827">Transcribe</tspan><tspan fill="url(#logoGrad)" font-weight="600">Pro</tspan>
+  </text>
+</svg>

@@ -1,0 +1,80 @@
+appId: com.transcribepro.desktop
+productName: TranscribePro
+artifactName: TranscribePro-Setup-${version}.${ext}
+copyright: Copyright 2025 TranscribePro
+beforePack: ./scripts/check-audio-ffmpeg-stage.cjs
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - '!**/.env'
+
+extraResources:
+  - from: ../LICENSE
+    to: LICENSE
+  - from: ../NOTICE
+    to: NOTICE
+  - from: core/
+    to: core/
+    filter:
+      - "**/*.py"
+  # config/ contains user settings and secrets; config.py creates it at runtime.
+  - from: config.py
+    to: config.py
+  - from: requirements.txt
+    to: requirements.txt
+  - from: requirements-windows-py314.lock
+    to: requirements-windows-py314.lock
+  - from: requirements-bootstrap.lock
+    to: requirements-bootstrap.lock
+  - from: .runtime/python314/
+    to: python/
+    filter:
+      - "**/*"
+      - "!Scripts/**"
+      - "!**/__pycache__/**"
+      - "!.ready"
+      - "!Lib/site-packages/av/**"
+      - "!Lib/site-packages/av.libs/**"
+      - "!Lib/site-packages/av-*.dist-info/**"
+  - from: .runtime/audio-ffmpeg-release/site-packages/
+    to: python/Lib/site-packages/
+  - from: .runtime/audio-ffmpeg-release/licenses/
+    to: licenses/ffmpeg/
+  - from: build/tray-icon.ico
+    to: build/tray-icon.ico
+  - from: build/icon.ico
+    to: build/icon.ico
+  - from: build/icon-256.png
+    to: build/icon-256.png
+  - from: native/bin/
+    to: native/bin/
+    filter:
+      - "*.exe"
+      - "build-provenance.json"
+      - "*-LICENSE.txt"
+  # .env intentionally excluded; users provide their own.
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: TranscribePro
+
+# Generates app-update.yml and latest.yml even with --publish never.
+# Fork releases override owner/repo in the release workflow.
+publish:
+  provider: github
+  owner: Kevinlabs26
+  repo: TranscribePro

@@ -1,0 +1,130 @@
+name: Desktop Release
+
+# Tag a release: git tag v1.0.1 && git push origin v1.0.1
+# Builds BYO Windows NSIS and attaches it to the GitHub Release.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional version tag label for the run name"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: TranscribePro Desktop
+
+jobs:
+  build-windows-byo:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: TranscribePro Desktop/package-lock.json
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.14.10"
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Frontend unit tests
+        run: npm run test:unit
+
+      - name: Install Python deps (smoke)
+        run: |
+          python -I -m pip install --require-hashes --only-binary=:all: -r requirements-bootstrap.lock
+          python -I -m pip install --require-hashes --only-binary=:all: --no-binary=zhconv --no-build-isolation -r requirements-windows-py314.lock
+          python -I -m pip check
+          python -I -m pytest tests/ -q
+
+      - name: Prepare embedded Python runtime
+        run: npm run prepare:python
+        continue-on-error: false
+
+      - name: Prepare native helpers
+        run: npm run prepare:native
+        continue-on-error: false
+
+      - name: Prepare audio-only FFmpeg
+        run: npm run prepare:audio-ffmpeg
+
+      - name: Build BYO frontend + electron
+        run: npm run build:byo
+        env:
+          VITE_GITHUB_REPO: ${{ github.repository }}
+
+      - name: Package NSIS installer
+        env:
+          RELEASE_OWNER: ${{ github.repository_owner }}
+          RELEASE_REPO: ${{ github.event.repository.name }}
+        run: npx electron-builder --win nsis --x64 --publish never "--config.publish.owner=$env:RELEASE_OWNER" "--config.publish.repo=$env:RELEASE_REPO"
+
+      - name: Verify release artifacts
+        shell: pwsh
+        run: |
+          .runtime/python314/python.exe -I scripts/verify-test-package.py release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-ChildItem release -File -Filter *.exe
+          if (-not $exe) { throw "No installer was produced." }
+          if (-not (Test-Path release/latest.yml)) { throw "Missing updater metadata latest.yml." }
+          if (-not (Test-Path release/win-unpacked/resources/app-update.yml)) { throw "Missing bundled update-feed configuration." }
+          $hash = Get-FileHash $exe[0].FullName -Algorithm SHA256
+          "SHA256 $($exe[0].Name) $($hash.Hash)" | Set-Content release/SHA256SUMS.txt
+          Get-ChildItem release -File | Select-Object Name,Length
+          Get-Content release/SHA256SUMS.txt
+
+      - name: Store verified release artifacts
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release
+          path: |
+            TranscribePro Desktop/release/*.exe
+            TranscribePro Desktop/release/*.yml
+            TranscribePro Desktop/release/*.blockmap
+            TranscribePro Desktop/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build-windows-byo
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-release
+          path: release
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            release/*.exe
+            release/*.yml
+            release/*.blockmap
+            release/SHA256SUMS.txt
+          generate_release_notes: true
+          draft: false
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

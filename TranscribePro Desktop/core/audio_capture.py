@@ -1,0 +1,811 @@
+import numpy as np
+import threading
+import sounddevice as sd
+import soundcard as sc
+import os
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from typing import List, Optional
+from loguru import logger
+
+def _fix_soundcard_propvariant():
+    if os.name != "nt":
+        return
+    from soundcard import mediafoundation as mf
+    # SoundCard 0.4.6 omits the count+pointer union member on Windows x64.
+    # ponytail: compatibility patch; remove when upstream fixes the CFFI layout.
+    size = 8 + 2 * mf._ffi.sizeof("void *")
+    if mf._ffi.sizeof("PROPVARIANT") >= size:
+        return
+
+    def init(self):
+        self.ptr = mf._ffi.NULL
+        ptr = mf._ole32.CoTaskMemAlloc(size)
+        if ptr == mf._ffi.NULL:
+            raise MemoryError("Cannot allocate PROPVARIANT")
+        mf._ffi.buffer(ptr, size)[:] = b"\0" * size
+        self.ptr = mf._ffi.cast("PROPVARIANT *", ptr)
+
+    def dispose(self):
+        ptr = getattr(self, "ptr", mf._ffi.NULL)
+        if ptr != mf._ffi.NULL:
+            self.ptr = mf._ffi.NULL
+            try:
+                mf._ole32.PropVariantClear(ptr)
+            finally:
+                mf._ole32.CoTaskMemFree(ptr)
+
+    mf._PropVariant.__init__ = init
+    mf._PropVariant.__del__ = dispose
+
+_fix_soundcard_propvariant()
+
+@dataclass
+class AudioDevice:
+    id: str = ""
+    name: str = ""
+    is_input: bool = True
+    is_loopback: bool = False
+    sample_rate: int = 16000
+
+class SystemAudioCapture:
+    def __init__(self, device_name=None, sample_rate=16000, channels=1):
+        self.device_name = device_name
+        self.sample_rate = sample_rate
+        self.channels = channels
+        self._callbacks = []
+        self._running = False
+        self._thread = None
+        self._ready = threading.Event()
+        self._error = None
+
+    def add_callback(self, cb):
+        self._callbacks.append(cb)
+
+    def remove_callback(self, cb):
+        try:
+            self._callbacks.remove(cb)
+        except ValueError:
+            pass
+
+    def start(self):
+        if self._running:
+            return
+        self._ready.clear()
+        self._error = None
+        self._running = True
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        if not self._ready.wait(timeout=3.0):
+            self.stop()
+            raise RuntimeError("System audio device did not start within 3 seconds.")
+        if self._error:
+            error = self._error
+            self.stop()
+            raise RuntimeError(f"System audio device failed to start: {str(error) or type(error).__name__}")
+        logger.info("SystemAudioCapture started")
+
+    def stop(self):
+        self._running = False
+        if self._thread:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+        logger.info("SystemAudioCapture stopped")
+
+    def _run(self):
+        com_initialized = False
+        try:
+            import ctypes
+            ole32 = ctypes.OleDLL("ole32")
+            com_initialized = ole32.CoInitializeEx(None, 0) in (0, 1)
+            import soundcard as sc
+            spk = None
+            if self.device_name and self.device_name != "system:default":
+                clean_name = self.device_name.replace("system:", "")
+                for s in sc.all_speakers():
+                    if s.name == clean_name:
+                        spk = s
+                        break
+            if not spk:
+                spk = sc.default_speaker()
+            
+            # Headset inputs and outputs can share a name; the endpoint ID
+            # selects the speaker's loopback instead of its microphone.
+            loopback = sc.get_microphone(spk.id, include_loopback=True)
+
+            # Record in 30ms frames (480 frames @ 16kHz)
+            frame_size = 480
+            with loopback.recorder(samplerate=self.sample_rate, channels=self.channels) as r:
+                self._ready.set()
+                while self._running:
+                    chunk = r.record(numframes=frame_size)
+                    if chunk is not None and len(chunk) > 0:
+                        data = np.mean(chunk, axis=1, dtype=np.float32) if chunk.ndim > 1 else chunk.astype(np.float32)
+                        for cb in self._callbacks:
+                            cb(data)
+        except Exception as e:
+            logger.exception("SystemAudioCapture thread error")
+            self._error = e
+            self._running = False
+            self._ready.set()
+        finally:
+            if com_initialized:
+                ole32.CoUninitialize()
+
+    @staticmethod
+    def list_devices() -> List[AudioDevice]:
+        import soundcard as sc
+        devices = []
+        try:
+            for spk in sc.all_speakers():
+                devices.append(AudioDevice(
+                    id=f"system:{spk.name}",
+                    name=spk.name,
+                    is_input=True,
+                    is_loopback=True
+                ))
+        except Exception:
+            pass
+        return devices
+
+    # Soft cache: Windows only reports sessions while an app has audio open;
+    # when playback pauses, the PID can vanish for a few seconds. Keep recent
+    # PIDs briefly so the UI list does not flicker empty.
+    _process_seen: dict = {}
+    _PROCESS_TTL_SEC = 90.0
+    _helper_ok: bool = True
+    _helper_message: str = ""
+    _list_source: str = "none"
+    _NOISE_PROCESS_NAMES = {
+        "system", "idle", "registry", "smss.exe", "csrss.exe", "wininit.exe",
+        "services.exe", "lsass.exe", "svchost.exe", "fontdrvhost.exe",
+        "dwm.exe", "sihost.exe", "taskhostw.exe", "shellexperiencehost.exe",
+        "startmenuexperiencehost.exe", "searchhost.exe", "runtimebroker.exe",
+        "audiodg.exe", "conhost.exe", "explorer.exe",
+    }
+    # Used only when the WASAPI helper is missing/crashes — better than an empty UI.
+    _FALLBACK_APP_NAMES = {
+        "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
+        "zoom.exe", "teams.exe", "ms-teams.exe", "discord.exe", "slack.exe",
+        "spotify.exe", "vlc.exe", "obs64.exe", "obs32.exe", "steam.exe",
+        "wechat.exe", "weixin.exe", "qq.exe", "dingtalk.exe", "feishu.exe",
+        "telegram.exe", "whatsapp.exe", "cloudmusic.exe", "potplayer.exe",
+        "powerpnt.exe", "excel.exe", "winword.exe", "outlook.exe",
+    }
+
+    @staticmethod
+    def _resolve_audio_sessions_helper() -> str:
+        import sys
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        candidates = [
+            os.path.join(root, "native", "bin", "AudioSessions.exe"),
+            os.path.join(root, "build", "AudioSessions.exe"),
+            os.path.join(root, "native", "AudioSessions.exe"),
+        ]
+        if getattr(sys, "frozen", False):
+            exe_dir = os.path.dirname(sys.executable)
+            candidates[0:0] = [
+                os.path.join(exe_dir, "native", "bin", "AudioSessions.exe"),
+                os.path.join(exe_dir, "AudioSessions.exe"),
+                os.path.join(exe_dir, "resources", "native", "bin", "AudioSessions.exe"),
+            ]
+        for path in candidates:
+            if os.path.isfile(path):
+                return path
+        return candidates[0]
+
+    @staticmethod
+    def list_audio_processes_info() -> dict:
+        """Return process list plus helper health for UI degradation messaging."""
+        import time
+        import psutil
+
+        helper = SystemAudioCapture._resolve_audio_sessions_helper()
+        now = time.time()
+        live: dict[int, str] = {}
+        helper_ok = False
+        helper_message = ""
+        source = "none"
+
+        name_by_pid = {}
+        try:
+            for proc in psutil.process_iter(["pid", "name"]):
+                info = proc.info
+                pid = info.get("pid")
+                name = (info.get("name") or "").strip()
+                if pid and name:
+                    name_by_pid[int(pid)] = name
+        except Exception as exc:
+            logger.warning(f"process_iter failed: {exc}")
+
+        if not os.path.isfile(helper):
+            helper_message = f"AudioSessions helper missing: {helper}"
+            logger.warning(helper_message)
+        else:
+            try:
+                completed = subprocess.run(
+                    [helper],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    timeout=5,
+                    check=False,
+                )
+                if completed.returncode != 0:
+                    helper_message = (
+                        f"AudioSessions helper exited with code {completed.returncode}"
+                    )
+                    logger.warning(helper_message)
+                else:
+                    helper_ok = True
+                    source = "helper"
+                    active_pids = set()
+                    for token in (completed.stdout or "").split():
+                        try:
+                            active_pids.add(int(token))
+                        except ValueError:
+                            continue
+                    for pid in active_pids:
+                        name = name_by_pid.get(pid)
+                        if not name:
+                            continue
+                        if name.lower() in SystemAudioCapture._NOISE_PROCESS_NAMES:
+                            continue
+                        live[pid] = name
+                        SystemAudioCapture._process_seen[pid] = (name, now)
+            except Exception as exc:
+                helper_message = f"list_audio_processes helper failed: {exc}"
+                logger.warning(helper_message)
+
+        # Soft cache: keep apps that were playing recently so the dropdown
+        # does not empty the moment Zoom/Chrome pauses audio.
+        stale = []
+        for pid, (name, seen_at) in list(SystemAudioCapture._process_seen.items()):
+            if now - seen_at > SystemAudioCapture._PROCESS_TTL_SEC:
+                stale.append(pid)
+                continue
+            if pid not in live:
+                if not psutil.pid_exists(pid):
+                    stale.append(pid)
+                    continue
+                live[pid] = name
+                if source == "none":
+                    source = "cache"
+        for pid in stale:
+            SystemAudioCapture._process_seen.pop(pid, None)
+
+        if not live and not helper_ok:
+            # Degraded mode: show known media/meeting apps that are running.
+            for pid, name in name_by_pid.items():
+                if name.lower() in SystemAudioCapture._FALLBACK_APP_NAMES:
+                    live[pid] = name
+            if live:
+                source = "fallback"
+                if not helper_message:
+                    helper_message = "Using running-app fallback (WASAPI session helper unavailable)."
+
+        r = [(name, pid) for pid, name in live.items()]
+        r.sort(key=lambda item: item[0].lower())
+        SystemAudioCapture._helper_ok = helper_ok
+        SystemAudioCapture._helper_message = helper_message
+        SystemAudioCapture._list_source = source
+        return {
+            "processes": [{"name": name, "pid": pid} for name, pid in r],
+            "helper_ok": helper_ok,
+            "source": source,
+            "message": helper_message,
+        }
+
+    @staticmethod
+    def list_audio_processes() -> List[tuple]:
+        info = SystemAudioCapture.list_audio_processes_info()
+        return [(item["name"], item["pid"]) for item in info["processes"]]
+
+class ProcessAudioCapture:
+    def __init__(self, process_id, sample_rate=16000):
+        self.process_id = process_id
+        self.sample_rate = sample_rate
+        self._callbacks = []
+        self._running = False
+        self._thread = None
+        self._ready = threading.Event()
+        self._error = None
+        self._process = None
+
+    def add_callback(self, cb):
+        self._callbacks.append(cb)
+
+    def remove_callback(self, cb):
+        try:
+            self._callbacks.remove(cb)
+        except ValueError:
+            pass
+
+    def start(self):
+        # Guard against double-start: if a previous thread is still alive,
+        # tear it down before spawning a new subprocess. Without this the
+        # second start() would race the first, both spawning their own
+        # ApplicationLoopback.exe and writing to the same wav_path.
+        if self._thread is not None and self._thread.is_alive():
+            self.stop()
+        self._ready.clear()
+        self._error = None
+        self._running = True
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        if not self._ready.wait(timeout=3.0) or self._error:
+            self.stop()
+            raise RuntimeError(f"Application audio failed to start: {self._error or 'timed out'}")
+
+    def stop(self):
+        self._running = False
+        proc = self._process
+        if proc and proc.poll() is None:
+            try:
+                # ``terminate`` on Windows maps to TerminateProcess which is
+                # instantaneous but does not give the WASAPI loopback helper
+                # a chance to release its audio client. Use taskkill /T (no
+                # /F) first so any grandchildren shut down cleanly; fall
+                # back to a hard kill if the helper is still alive after 1s.
+                if os.name == "nt":
+                    self._taskkill_tree(proc.pid, force=False)
+                    try:
+                        proc.wait(timeout=1.0)
+                    except Exception:
+                        self._taskkill_tree(proc.pid, force=True)
+                        try:
+                            proc.wait(timeout=1.0)
+                        except Exception:
+                            pass
+                else:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        proc.kill()
+            except Exception as e:
+                logger.warning(f"ProcessAudioCapture graceful stop failed: {e}")
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if self._thread:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+
+    @staticmethod
+    def _taskkill_tree(pid: int, force: bool) -> None:
+        """Best-effort tree termination via ``taskkill`` on Windows.
+
+        We avoid pulling in ``psutil`` for this single call to keep the
+        runtime light. ``/T`` walks the process tree, ``/F`` skips the
+        graceful close path. Errors are intentionally swallowed — the
+        caller will fall back to ``proc.kill()`` if anything is still alive.
+        """
+        if os.name != "nt":
+            return
+        try:
+            args = ["taskkill", "/pid", str(pid), "/T"]
+            if force:
+                args.append("/F")
+            subprocess.run(
+                args,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                timeout=2.0,
+            )
+        except Exception:
+            pass
+
+    def _run(self):
+        wav_path = None
+        try:
+            helper = os.path.join(os.path.dirname(os.path.dirname(__file__)), "native", "bin", "ApplicationLoopback.exe")
+            if not os.path.exists(helper):
+                raise RuntimeError("Application loopback helper is unavailable")
+            fd, wav_path = tempfile.mkstemp(suffix=".wav")
+            os.close(fd)
+            os.unlink(wav_path)
+            self._process = subprocess.Popen([helper, str(self.process_id), "includetree", wav_path], creationflags=subprocess.CREATE_NO_WINDOW)
+            offset = 44
+            # Source rate is read once from the WAV header (bytes 24-27, little-endian uint32).
+            # The helper may emit 44.1 or 48 kHz depending on the system audio device; the
+            # resample ratio was hard-coded to 44100 which pitch-shifted 48 kHz streams.
+            source_rate = 0
+            self._ready.set()
+            while self._running and self._process.poll() is None:
+                if os.path.exists(wav_path) and os.path.getsize(wav_path) > offset:
+                    with open(wav_path, "rb") as stream:
+                        stream.seek(offset)
+                        raw = stream.read()
+                    offset += len(raw)
+                    if not source_rate:
+                        try:
+                            with open(wav_path, "rb") as _hdr:
+                                _hdr.seek(24)
+                                _rate_bytes = _hdr.read(4)
+                            if len(_rate_bytes) == 4:
+                                source_rate = int.from_bytes(_rate_bytes, byteorder="little", signed=False)
+                        except Exception:
+                            source_rate = 0
+                        if not source_rate:
+                            source_rate = 44100  # safe fallback for the common case
+                    samples = np.frombuffer(raw[:len(raw) - len(raw) % 4], dtype="<i2").reshape(-1, 2).mean(axis=1) / 32768.0
+                    if len(samples):
+                        target = max(1, round(len(samples) * self.sample_rate / source_rate))
+                        data = np.interp(np.linspace(0, len(samples) - 1, target), np.arange(len(samples)), samples).astype(np.float32)
+                        for cb in self._callbacks:
+                            cb(data)
+                time.sleep(0.03)
+            if self._running and self._process and self._process.returncode:
+                raise RuntimeError(f"Application loopback helper exited with code {self._process.returncode}")
+        except Exception as error:
+            self._error = error
+            logger.error(f"ProcessAudioCapture error: {error}")
+            self._ready.set()
+        finally:
+            # stop() terminates the helper on another thread. Wait until it
+            # releases the WAV handle before attempting to remove the file.
+            if self._process and self._process.poll() is None:
+                try:
+                    self._process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    logger.warning("Application loopback helper still holds its temporary WAV")
+            if wav_path and os.path.exists(wav_path):
+                try:
+                    os.unlink(wav_path)
+                except OSError as error:
+                    logger.warning(f"Could not remove application loopback WAV: {error}")
+
+class MicrophoneCapture:
+    def __init__(self, device_id=None, sample_rate=16000, channels=1):
+        self.device_id = device_id
+        self.sample_rate = sample_rate
+        self.channels = channels
+        self._callbacks = []
+        self._stream = None
+
+    def add_callback(self, cb):
+        self._callbacks.append(cb)
+
+    def remove_callback(self, cb):
+        try:
+            self._callbacks.remove(cb)
+        except ValueError:
+            pass
+
+    def input_device(self):
+        if self.device_id in (None, "", "default", "mic:default"):
+            return None
+        try:
+            return int(self.device_id)
+        except ValueError:
+            return next((i for i, dev in enumerate(sd.query_devices()) if dev["name"] == self.device_id), None)
+
+    def start(self):
+        if self._stream:
+            return
+        
+        try:
+            dev_idx = self.input_device()
+
+            def callback(indata, frames, time, status):
+                data = indata[:, 0].copy()
+                for cb in self._callbacks:
+                    cb(data)
+
+            self._stream = sd.InputStream(
+                device=dev_idx,
+                channels=self.channels,
+                samplerate=self.sample_rate,
+                blocksize=480, # 30ms @ 16kHz
+                dtype=np.float32,
+                callback=callback
+            )
+            self._stream.start()
+            logger.info("MicrophoneCapture started")
+        except Exception as e:
+            logger.error(f"MicrophoneCapture error: {e}")
+            if self._stream:
+                try:
+                    self._stream.close()
+                except Exception:
+                    pass
+                self._stream = None
+            raise RuntimeError(f"Microphone failed to start: {e}") from e
+
+    def stop(self):
+        if self._stream:
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except:
+                pass
+            self._stream = None
+            logger.info("MicrophoneCapture stopped")
+
+    @staticmethod
+    def list_devices() -> List[AudioDevice]:
+        import sounddevice as sd
+        devices = []
+        seen = set()
+        try:
+            for i, dev in enumerate(sd.query_devices()):
+                if dev.get('max_input_channels', 0) > 0:
+                    name = dev['name']
+                    if name not in seen:
+                        seen.add(name)
+                        devices.append(AudioDevice(
+                            id=str(i),
+                            name=name,
+                            is_input=True,
+                            is_loopback=False
+                        ))
+        except Exception:
+            pass
+        return devices
+
+class AudioPlayback:
+    _output_lock = threading.Lock()
+    ECHO_TAIL_SECONDS = 0.3
+
+    def __init__(self, device_id=None):
+        self.device_id = device_id
+        self._aborted = threading.Event()
+        self._echo_until = 0.0
+        self.uses_virtual_cable = False
+        self.on_started = None
+
+    def blocks_microphone(self):
+        return not self.uses_virtual_cable and time.monotonic() < self._echo_until
+
+    @staticmethod
+    def _is_cable_playback(name):
+        # shortcut: recognize VB-CABLE's Windows names, add other drivers once their endpoint pairs are verified.
+        name = name.casefold()
+        return name.startswith(("cable input (", "cable in 16ch (")) and "vb-audio virtual c" in name
+
+    @staticmethod
+    def _preferred_cable(devices):
+        hostapis = sd.query_hostapis()
+        candidates = [
+            (i, d) for i, d in enumerate(devices)
+            if d["max_output_channels"] > 0 and AudioPlayback._is_cable_playback(d["name"])
+        ]
+        return min(candidates, key=lambda pair: (
+            hostapis[pair[1]["hostapi"]]["name"] != "Windows WASAPI",
+            not pair[1]["name"].casefold().startswith("cable input ("),
+        ), default=None)
+
+    @staticmethod
+    def list_devices() -> List[AudioDevice]:
+        import sounddevice as sd
+        devices = sd.query_devices()
+        outputs = [
+            AudioDevice(id=str(index), name=device["name"], is_input=False)
+            for index, device in enumerate(devices)
+            if device["max_output_channels"] > 0
+        ]
+        cable = AudioPlayback._preferred_cable(devices)
+        if cable is not None:
+            outputs.insert(0, AudioDevice(id="vb-cable", name=cable[1]["name"], is_input=False))
+        return outputs
+
+    def _thread_start_callback(self, loop):
+        on_started = self.on_started
+        return (lambda: loop.call_soon_threadsafe(on_started)) if on_started else None
+
+    async def play_async(self, data):
+        import asyncio
+        from core.errors import VirtualCableUnavailable
+        notify = self._thread_start_callback(asyncio.get_running_loop())
+        worker = asyncio.create_task(asyncio.to_thread(self._play, data, notify))
+        try:
+            return await asyncio.shield(worker)
+        except sd.PortAudioError as exc:
+            if self.device_id == "vb-cable":
+                raise VirtualCableUnavailable() from exc
+            raise
+        except asyncio.CancelledError:
+            self.abort()
+            await asyncio.gather(worker, return_exceptions=True)
+            raise
+
+    async def play_pcm_async(self, frames, sample_rate):
+        import asyncio
+        from contextlib import aclosing, suppress
+        from core.errors import VirtualCableUnavailable
+
+        loop = asyncio.get_running_loop()
+        queue = asyncio.Queue(maxsize=8)
+
+        async def receive_frames():
+            try:
+                async with aclosing(frames):
+                    async for samples in frames:
+                        await queue.put(samples)
+            except Exception as exc:
+                await queue.put(exc)
+            else:
+                await queue.put(None)
+
+        producer = asyncio.create_task(receive_frames())
+        worker = asyncio.create_task(asyncio.to_thread(
+            self._play_pcm, loop, queue, sample_rate, self._thread_start_callback(loop),
+        ))
+        try:
+            return await asyncio.shield(worker)
+        except sd.PortAudioError as exc:
+            if self.device_id == "vb-cable":
+                raise VirtualCableUnavailable() from exc
+            raise
+        except asyncio.CancelledError:
+            self.abort()
+            producer.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+            raise
+        finally:
+            producer.cancel()
+            with suppress(asyncio.CancelledError):
+                await producer
+
+    def _play_pcm(self, loop, queue, sample_rate, notify_started=None):
+        import asyncio
+        from concurrent.futures import TimeoutError as FutureTimeout
+        from config import settings
+
+        def enabled():
+            return not self._aborted.is_set() and not settings.tts_mute and settings.tts_volume > 0
+
+        def next_block():
+            future = asyncio.run_coroutine_threadsafe(queue.get(), loop)
+            try:
+                while enabled():
+                    try:
+                        block = future.result(timeout=0.05)
+                    except FutureTimeout:
+                        continue
+                    if isinstance(block, Exception):
+                        raise block
+                    return block
+            finally:
+                future.cancel()
+
+        samples = next_block()
+        if samples is None:
+            return False
+        if os.name == "nt":
+            import pythoncom
+            pythoncom.CoInitialize()
+        try:
+            device, extra = self._device_options()
+            with self._output_lock:
+                if not enabled():
+                    return False
+                stream = sd.OutputStream(
+                    samplerate=sample_rate, channels=1, dtype="float32",
+                    device=device, extra_settings=extra,
+                )
+                self._echo_until = float("inf")
+                try:
+                    stream.start()
+                    while samples is not None and enabled():
+                        gain = max(0.0, min(1.0, settings.tts_volume / 100))
+                        stream.write((samples * gain).reshape(-1, 1))
+                        if notify_started:
+                            notify_started()
+                            notify_started = None
+                        try:
+                            samples = next_block()
+                        except Exception as exc:
+                            # Replaying the whole sentence here would repeat the part already heard.
+                            raise RuntimeError(f"Speech streaming interrupted: {exc}") from exc
+                    if not enabled():
+                        return False
+                    stream.stop()
+                    return True
+                finally:
+                    try:
+                        if stream.active:
+                            stream.abort()
+                    finally:
+                        try:
+                            stream.close()
+                        finally:
+                            self._echo_until = time.monotonic() + self.ECHO_TAIL_SECONDS
+        finally:
+            if os.name == "nt":
+                pythoncom.CoUninitialize()
+
+    def check_device(self):
+        from core.errors import AudioDeviceError, VirtualCableUnavailable
+
+        try:
+            device = self.device_id
+            if device in (None, "", "default", "vb-cable"):
+                cable = self._preferred_cable(sd.query_devices())
+                if cable is not None:
+                    self.device_id = "vb-cable"
+                    self.uses_virtual_cable = True
+                    return cable
+                if device == "vb-cable":
+                    raise VirtualCableUnavailable()
+                device = None
+            elif device == "system":
+                device = None
+            else:
+                device = int(device)
+            info = sd.query_devices(device, "output")
+            self.uses_virtual_cable = self._is_cable_playback(info.get("name", ""))
+            return device, info
+        except (TypeError, ValueError, sd.PortAudioError) as exc:
+            if self.device_id == "vb-cable":
+                raise VirtualCableUnavailable() from exc
+            raise AudioDeviceError("Playback device unavailable. Select an available output on the voice output page.") from exc
+
+    def check_microphone_route(self, microphone):
+        if self.uses_virtual_cable:
+            name = sd.query_devices(microphone.input_device(), "input")["name"].casefold()
+            if name.startswith("cable output"):
+                from core.errors import AudioDeviceError
+
+                raise AudioDeviceError("Select your physical microphone in TranscribePro. CABLE Output is the microphone input for the call app.")
+
+    def abort(self):
+        self._aborted.set()
+
+    def _device_options(self):
+        device, info = self.check_device()
+        host = sd.query_hostapis(info["hostapi"])["name"]
+        extra = sd.WasapiSettings(auto_convert=True) if host == "Windows WASAPI" else None
+        return device, extra
+
+    def _play(self, data, notify_started=None):
+        import io
+        import sounddevice as sd
+        import soundfile as sf
+        from config import settings
+        if settings.tts_mute or settings.tts_volume <= 0:
+            return False
+        if os.name == "nt":
+            import pythoncom
+            pythoncom.CoInitialize()
+        try:
+            samples, sample_rate = sf.read(io.BytesIO(data), dtype="float32")
+            device, extra = self._device_options()
+            samples = samples * max(0.0, min(1.0, settings.tts_volume / 100))
+            with self._output_lock:
+                if self._aborted.is_set() or settings.tts_mute or settings.tts_volume <= 0:
+                    return False
+                self._echo_until = float("inf")
+                try:
+                    sd.play(samples, sample_rate, device=device, extra_settings=extra)
+                    if notify_started:
+                        notify_started()
+                    stream = sd.get_stream()
+                    while stream.active:
+                        if self._aborted.wait(0.03):
+                            stream.abort()
+                            stream.close()
+                            return False
+                    sd.wait()
+                    return not self._aborted.is_set()
+                finally:
+                    self._echo_until = time.monotonic() + self.ECHO_TAIL_SECONDS
+        finally:
+            if os.name == "nt":
+                pythoncom.CoUninitialize()
+
+
+class VirtualMicrophoneOutput:
+    def __init__(self, **kw):
+        pass
+    def is_available(self):
+        return False
+    async def play_async(self, data, **kw):
+        pass

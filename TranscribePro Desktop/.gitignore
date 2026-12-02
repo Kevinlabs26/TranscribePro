@@ -1,0 +1,84 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+.runtime/
+.pytest_cache/
+.pytest-*/
+.pytest-security*/
+*.egg-info/
+
+# Build / package
+dist/
+dist-electron/
+dist_release/
+# packaging assets live in build/ (icons); ignore only compile leftovers
+build/*.obj
+build/*.pdb
+build/*-check.exe
+release/
+out/
+
+# Electron / Node
+node_modules/
+.electron-dev-profile*/
+
+# Logs & runtime data
+logs/
+recordings/
+data/
+models/
+*.log
+history.json
+history.json.*
+stats.json
+glossary.json
+config/settings.json
+config/settings.json.*
+config/secrets.bin
+config/secrets.bin.tmp
+config/models/
+
+# Secrets
+.env
+.env.local
+.env.*.local
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Local test / corrupt backups (never ship)
+*.corrupt*
+*.migrated
+config/summaries.json
+BUILD_WEEK.md
+Audio_Guide_CN.md
+native/**/*.obj
+native/*_new.exe
+native/**/*-check.exe
+native/bin/build-provenance.json
+native/bin/*-LICENSE.txt
+
+# Misc local artifacts (should never enter git)
+session_artifacts.json
+build/icon-preview-*.png
+*.bak
+*.tmp
+*.swp
+.idea/
+.cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+*.spec
+release/win-unpacked/
+release/*-unpacked/
+.release-validation/

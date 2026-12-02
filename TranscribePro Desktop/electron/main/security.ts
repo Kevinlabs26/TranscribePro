@@ -1,0 +1,39 @@
+import { app, BrowserWindow } from 'electron'
+import path from 'path'
+import { fileURLToPath } from 'url'
+
+export function isNetworkPath(value: string): boolean {
+  return /^[\\/]{2}/.test(value)
+}
+
+export function isProjectDaemonProcess(process: unknown, pythonExe: string): boolean {
+  if (!process || typeof process !== 'object' || !path.isAbsolute(pythonExe)) return false
+  const info = process as { ExecutablePath?: unknown; CommandLine?: unknown }
+  return typeof info.ExecutablePath === 'string' && typeof info.CommandLine === 'string'
+    && path.resolve(info.ExecutablePath).toLowerCase() === path.resolve(pythonExe).toLowerCase()
+    && info.CommandLine.includes('runpy.run_module') && /\bcore\.server\b/.test(info.CommandLine)
+}
+
+export function isTrustedWindowSender(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  try {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false
+    if (!BrowserWindow.getAllWindows().some(win => !win.isDestroyed() && win.webContents.id === event.sender.id)) return false
+    const url = new URL(event.senderFrame.url)
+    if (url.protocol === 'file:') {
+      return path.resolve(fileURLToPath(url)) === path.resolve(app.getAppPath(), 'dist/index.html')
+    }
+    const dev = !app.isPackaged && process.env.VITE_DEV_SERVER_URL
+    if (!dev) return false
+    const expected = new URL(dev)
+    return !url.username && !url.password && url.origin === expected.origin && url.pathname === expected.pathname
+  } catch {
+    return false
+  }
+}
+
+export function protectWindowNavigation(win: BrowserWindow): void {
+  win.webContents.on('will-navigate', event => event.preventDefault())
+  win.webContents.on('will-redirect', event => event.preventDefault())
+  win.webContents.on('will-attach-webview', event => event.preventDefault())
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+}

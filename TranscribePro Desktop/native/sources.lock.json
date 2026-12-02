@@ -1,0 +1,40 @@
+{
+  "samples": {
+    "commit": "434f6002bdf9cf9829406c3ff2b33387982d6168",
+    "repository": "microsoft/Windows-classic-samples",
+    "files": [
+      {
+        "url": "https://raw.githubusercontent.com/microsoft/Windows-classic-samples/434f6002bdf9cf9829406c3ff2b33387982d6168/Samples/ApplicationLoopback/cpp/ApplicationLoopback.cpp",
+        "name": "ApplicationLoopback.cpp",
+        "sha256": "1ed48d95dfb408b6d88408dcf267b7252bd68f6044ca2123ef318e6dd5d2008a"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/microsoft/Windows-classic-samples/434f6002bdf9cf9829406c3ff2b33387982d6168/Samples/ApplicationLoopback/cpp/Common.h",
+        "name": "Common.h",
+        "sha256": "39122a906bb0606c323b22142d8b2a25d6bf3703abc9fae0c516f4c6c2599964"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/microsoft/Windows-classic-samples/434f6002bdf9cf9829406c3ff2b33387982d6168/Samples/ApplicationLoopback/cpp/LoopbackCapture.cpp",
+        "name": "LoopbackCapture.cpp",
+        "sha256": "b7d5bda46d4025b134c5ba918df047382086ff02ccdc28160cac451146fd8334"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/microsoft/Windows-classic-samples/434f6002bdf9cf9829406c3ff2b33387982d6168/Samples/ApplicationLoopback/cpp/LoopbackCapture.h",
+        "name": "LoopbackCapture.h",
+        "sha256": "7f74d2d878b16014cd062a1b6923994b867337a73c3193ac16d4841a8d546bc3"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/microsoft/Windows-classic-samples/434f6002bdf9cf9829406c3ff2b33387982d6168/LICENSE",
+        "name": "LICENSE",
+        "sha256": "3645a237b872306e4955bc2ce75783537bd7123bcb57332f8819e4cfbcf50b45"
+      }
+    ]
+  },
+  "wil": {
+    "commit": "cbf677fb0a942557d08fd129f4c106a76247b2ec",
+    "url": "https://codeload.github.com/microsoft/wil/zip/cbf677fb0a942557d08fd129f4c106a76247b2ec",
+    "repository": "microsoft/wil",
+    "sha256": "43f3f1913b9d640f9a1aaa1821d4087a96b52af5d1055b68378163281ab76b21",
+    "tag": "v1.0.260126.7"
+  }
+}

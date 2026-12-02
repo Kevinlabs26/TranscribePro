@@ -1,0 +1,129 @@
+# Dependencies
+node_modules/
+.venv/
+.runtime/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.pytest-*/
+.mypy_cache/
+.ruff_cache/
+.turbo/
+.cache/
+
+# Build outputs
+dist/
+dist-electron/
+dist_release/
+release/
+out/
+.next/
+# generic "build/" omitted — Desktop keeps packaging icons under build/
+**/build/Release/
+**/build/Debug/
+coverage/
+
+# Desktop / app runtime data (never commit)
+logs/
+recordings/
+data/
+models/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.log
+history.json
+history.json.*
+stats.json
+glossary.json
+config/settings.json
+config/settings.json.*
+config/secrets.bin
+config/secrets.bin.tmp
+config/models/
+
+# Secrets
+.env
+.env.*
+!.env.example
+!.env*.example
+.netrc
+.pypirc
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Electron / Chromium junk (if app was run from a package folder)
+Cache/
+Code Cache/
+DawnGraphiteCache/
+DawnWebGPUCache/
+GPUCache/
+Dictionaries/
+Local Storage/
+Session Storage/
+Shared Dictionary/
+blob_storage/
+Network/
+Local State
+Preferences
+Singleton*
+
+# Tools / IDE / OS
+.zcode/
+.agents/
+.electron-dev-profile*/
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+*.tmp
+*.temp
+
+# Packaging / local installers
+*.exe
+*.msi
+*.blockmap
+!**/native/bin/*.exe
+
+# Large local download artifacts
+**/public/downloads/*.7z
+**/public/downloads/*.zip
+**/public/downloads/*.exe
+
+# Local website preview snapshots (the source and real export live in transcribepro-web/)
+/*.html
+
+# Temporary files created while inspecting or extracting source snippets
+/_extracted/
+/docs/security-audit-*/
+
+# Vercel / deploy
+.vercel/
+
+# Private — not part of open-source release
+TranscribePro Live Extension/
+# Its local CI workflow targets that private tree and must not be published alone.
+.github/workflows/live-extension-ci.yml
+# Never commit runtime secrets, even if the private subtree is later moved or copied.
+**/.env
+**/.env.local
+**/.env.*.local
+!**/.env.example
+**/BUILD_WEEK.md
+**/*.obj
+**/AudioSessions_new.exe
+**/transcribepro-winapi-check.exe
+
+# Private — marketing site (not open-sourced with Desktop BYO)
+transcribepro/
