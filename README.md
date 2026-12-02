@@ -4,12 +4,24 @@ Open-source Windows app for real-time transcription and translation from your mi
 
 **[Windows x64 releases](https://github.com/Kevinlabs26/TranscribePro/releases)** · [Desktop documentation](TranscribePro%20Desktop/README.md)
 
+![TranscribePro console showing live French-to-English subtitles](docs/assets/live-subtitles-en.png)
+
 ## Features
 
 - Bilingual live subtitles in the app or a floating window
 - Speech-to-text, translation, and text-to-speech
 - Local session history, searchable recordings, and recording favorites
 - Custom glossaries and transcript export to TXT, SRT, JSON, or DOCX
+
+## Screenshots
+
+**Recordings** · Search, play, and favorite saved audio.
+
+![Recordings library with starred favorites and receive and send filters](docs/assets/recordings-en.png)
+
+**Glossary** · Save translations for recurring terms.
+
+![Glossary with English and French term pairs and import and export controls](docs/assets/glossary-en.png)
 
 ## Run from source
 
