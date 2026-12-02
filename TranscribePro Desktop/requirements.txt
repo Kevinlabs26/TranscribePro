@@ -41,7 +41,7 @@ pywin32>=306 ; sys_platform == "win32"
 
 # Daemon
 fastapi>=0.100.0
-uvicorn>=0.22.0
+uvicorn>=0.55.0
 websockets>=11.0
 
 # Exports (History → DOCX)
