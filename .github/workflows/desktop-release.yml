@@ -7,8 +7,9 @@ on:
   push:
     tags:
       - "v*"
-      # v1.0.52 uses the exact installer that passed the local Defender scan.
+      # These releases ship the exact locally verified Windows installers.
       - '!v1.0.52'
+      - '!v1.0.53'
   workflow_dispatch:
     inputs:
       tag:

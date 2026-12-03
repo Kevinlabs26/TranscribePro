@@ -11,7 +11,7 @@ import { api } from '../api/client'
 import type { HistoryEntry, InsightRecommendation, InsightType, MeetingBrief, MeetingBriefItem, RecordingInfo } from '../types'
 import {
   SearchIcon, ChatIcon, EditIcon, SearchEmptyIcon, HistoryEmptyIcon, CloseIcon,
-  ChevronDownIcon, ChevronRightIcon, PlayIcon, PauseIcon, LoaderIcon,
+  ChevronDownIcon, ChevronRightIcon, PlayIcon, PauseIcon, LoaderIcon, RefreshIcon,
 } from '../components/Icons'
 import { EmptyState } from '../components/EmptyState'
 import { useTranslation } from '../i18n'
@@ -961,7 +961,7 @@ export const HistoryPage: React.FC = () => {
           )}
         </div>
       )}
-      {hasMore && <div className="hp-filter-hint" aria-live="polite">
+      {hasMore && <div className="hp-pagination" aria-live="polite">
         <p>{t('history.more_hint', 'Search and filters apply to loaded records. Load earlier records to include older sessions.')}</p>
         <button type="button" className="hp-btn" disabled={loadingMore} onClick={() => void loadMore()}>
           {loadingMore ? t('common.loading', 'Loading…') : t('history.load_more', 'Load earlier records')}
@@ -2150,30 +2150,31 @@ const SessionGroup = React.memo(function SessionGroup({
                   }
                   style={activeRecording && typeof e.start_ms === 'number' ? { cursor: 'pointer' } : undefined}
                 >
-                  <span className="hp-item-time">
-                    {typeof e.start_ms === 'number' && e.start_ms > 0
-                      ? `${Math.floor(e.start_ms / 60000)}:${String(Math.floor((e.start_ms % 60000) / 1000)).padStart(2, '0')}`
-                      : (e.timestamp?.slice(11, 19) || '')}
-                  </span>
-                  <div className="hp-item-body">
+                  <div className="hp-item-meta">
+                    <span className="hp-item-time">
+                      {typeof e.start_ms === 'number' && e.start_ms > 0
+                        ? `${Math.floor(e.start_ms / 60000)}:${String(Math.floor((e.start_ms % 60000) / 1000)).padStart(2, '0')}`
+                        : (e.timestamp?.slice(11, 19) || '')}
+                    </span>
                     {typeof e.speaker_id === 'number' && e.speaker_id > 0 && (
-                      <div className="hp-item-spk">{speakerName(e.speaker_id)}</div>
+                      <span className="hp-item-spk">{speakerName(e.speaker_id)}</span>
                     )}
-                    <div className="hp-item-src">{e.source_text}</div>
-                    <div className="hp-item-tgt">{e.translated_text}</div>
                     {!e.translated_text?.trim() && e.target_lang && e.source_text && e.id && (
-                      <button type="button" className="hp-btn" disabled={retryingEntry !== null}
+                      <button type="button" className="hp-btn hp-item-retry" disabled={retryingEntry !== null}
                         onClick={(event) => { event.stopPropagation(); void onRetryTranslation(e) }}>
+                        {retryingEntry === e.id ? <LoaderIcon aria-hidden="true" size={14} /> : <RefreshIcon aria-hidden="true" size={14} />}
                         {retryingEntry === e.id ? t('history.retrying_translation', 'Translating…') : t('history.retry_translation', 'Retry translation')}
                       </button>
                     )}
                   </div>
+                  <div className="hp-item-src">{e.source_text}</div>
+                  {e.translated_text?.trim() && <div className="hp-item-tgt">{e.translated_text}</div>}
                 </div>
               ))}
             </div>
 
             {groupEntries.length > PAGE_SIZE && (
-              <button className="hp-expand-btn" onClick={(e) => { e.stopPropagation(); onToggleExpand(sessionId) }}>
+              <button type="button" className="hp-expand-btn" onClick={(e) => { e.stopPropagation(); onToggleExpand(sessionId) }}>
                 {expandedEntries.has(sessionId)
                   ? t('history.collapse', 'Collapse')
                   : t('history.expand_all', 'Expand all ({count} entries)', { count: groupEntries.length })

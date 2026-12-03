@@ -4185,6 +4185,22 @@ button, input, select, textarea {
   color: var(--text-muted);
   line-height: 1.4;
 }
+.hp-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 12px;
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.hp-pagination p { margin: 0; }
+.hp-pagination .hp-btn { margin-inline-start: auto; }
 .hp-artifact-chips {
   display: flex;
   flex-wrap: wrap;
@@ -4907,10 +4923,11 @@ button, input, select, textarea {
 }
 
 /* Items */
-.hp-items { }
 .hp-item {
-  display: flex; gap: 12px; padding: 10px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.02);
+  display: grid;
+  gap: 4px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
   transition: background var(--fast);
 }
 .hp-item:last-child { border-bottom: none; }
@@ -4965,34 +4982,53 @@ button, input, select, textarea {
   font-size: 11px;
   font-weight: 600;
   color: #a78bfa;
-  margin-bottom: 2px;
+  overflow-wrap: anywhere;
 }
 
 .hp-item-time {
   color: var(--text-muted); white-space: nowrap;
   font-size: 11px; font-family: 'SF Mono', monospace;
-  padding-top: 2px; min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+.hp-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  min-height: 26px;
+}
+.hp-btn.hp-item-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  margin-inline-start: auto;
+  min-height: 26px;
+  font-size: 11px;
 }
 
-.hp-item-body { flex: 1; min-width: 0; }
 .hp-item-src {
   font-size: 12px; color: var(--text-secondary);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  margin-bottom: 2px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .hp-item-tgt {
   font-size: 13px; font-weight: 500;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Expand / collapse button */
 .hp-expand-btn {
-  width: 100%; padding: 10px;
+  width: 100%; padding: 10px 16px;
   border: none; border-top: 1px solid var(--border);
   background: transparent; color: var(--blue);
   font-size: 12px; font-weight: 500; cursor: pointer;
   transition: all var(--fast);
-  text-align: center;
+  text-align: start;
 }
 .hp-expand-btn:hover {
   background: var(--blue-glow);
