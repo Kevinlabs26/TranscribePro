@@ -38,7 +38,7 @@
     "@types/react-window": "^1.8.8",
     "@vitejs/plugin-react": "^5.2.0",
     "concurrently": "^8.2.2",
-    "electron": "^44.10.2",
+    "electron": "^45.5.0",
     "electron-builder": "^26.17.0",
     "typescript": "^5.5.4",
     "vite": "^8.3.7",
