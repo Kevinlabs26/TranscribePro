@@ -457,6 +457,7 @@
   "console.output_auto": "자동 · 가상 케이블 우선",
   "console.output_virtual_only": "가상 케이블만 사용(VB-CABLE)",
   "console.output_virtual_missing": "VB-CABLE을 사용할 수 없습니다. CABLE Input을 사용할 수 있을 때까지 음성 출력을 일시 중지합니다.",
+  "console.output_blackhole_missing": "통화에 번역 음성을 보내려면 BlackHole 2ch를 설치하세요. 장치를 사용할 수 없으면 재생이 일시 중지됩니다.",
   "console.stream_active": "실행 중",
   "console.stream_stopped": "중지됨",
   "console.stopping_short": "중지 중…",

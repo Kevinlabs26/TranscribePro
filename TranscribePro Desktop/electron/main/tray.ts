@@ -61,10 +61,11 @@ export class TrayManager {
   }
 
   private getIconPath(): string {
+    const icon = process.platform === 'darwin' ? 'icon-256.png' : 'tray-icon.ico'
     if (app.isPackaged) {
-      return path.join(process.resourcesPath, 'build', 'tray-icon.ico')
+      return path.join(process.resourcesPath, 'build', icon)
     }
-    return path.resolve(app.getAppPath(), 'build', 'tray-icon.ico')
+    return path.resolve(app.getAppPath(), 'build', icon)
   }
 
   private buildMenu(): void {

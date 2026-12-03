@@ -1,12 +1,16 @@
 #!/bin/sh
 set -eu
 
-# Run from a build directory with MinGW-w64 and GNU Make on PATH.
+# Run from a build directory with GNU Make and the platform compiler on PATH.
 source_dir=$1
 jobs=$2
+shift 2
+if [ "$#" -eq 0 ]; then
+    set -- --target-os=mingw32 --arch=x86_64
+fi
 
 "$source_dir/configure" \
-    --target-os=mingw32 --arch=x86_64 \
+    "$@" \
     --enable-shared --disable-static --disable-programs --disable-doc \
     --disable-everything --disable-autodetect --disable-network --disable-x86asm \
     --enable-protocol=file,pipe \

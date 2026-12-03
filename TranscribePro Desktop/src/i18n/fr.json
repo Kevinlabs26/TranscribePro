@@ -457,6 +457,7 @@
   "console.output_auto": "Auto · Privilégier le câble virtuel",
   "console.output_virtual_only": "Câble virtuel uniquement (VB-CABLE)",
   "console.output_virtual_missing": "VB-CABLE est indisponible. La sortie vocale est suspendue jusqu’au retour de CABLE Input.",
+  "console.output_blackhole_missing": "Installez BlackHole 2ch pour envoyer la traduction à l’appel. Sans ce périphérique, la lecture est suspendue.",
   "console.stream_active": "En cours",
   "console.stream_stopped": "Arrêté",
   "console.stopping_short": "Arrêt en cours…",

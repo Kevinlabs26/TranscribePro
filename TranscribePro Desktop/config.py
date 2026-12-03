@@ -282,7 +282,7 @@ class Settings(BaseSettings):
     # Final transcript lines always come from the high-accuracy segment path.
     asr_live_captions: bool = Field(default=False)
     mt_engine: str = Field(default="auto")
-    tts_engine: str = Field(default="local")
+    tts_engine: str = Field(default="edge" if sys.platform == "darwin" else "local")
     tts_volume: int = Field(default=100)
     tts_mute: bool = Field(default=False)
     tts_voice_edge: str = Field(default="zh-CN-XiaoxiaoNeural")

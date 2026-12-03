@@ -665,8 +665,8 @@ def speaker_prepare():
 
 @app.get("/api/devices")
 def get_dev():
-    from core.audio_capture import AudioPlayback, SystemAudioCapture, MicrophoneCapture
-    r = {"system_loopback": [], "microphones": [], "outputs": []}
+    from core.audio_capture import MAC_AUDIO, AudioPlayback, SystemAudioCapture, MicrophoneCapture
+    r = {"system_loopback": [], "microphones": [], "outputs": [], "mac_audio": MAC_AUDIO}
     try:
         for d in SystemAudioCapture.list_devices():
             r["system_loopback"].append({"id": d.id, "name": d.name})
@@ -690,7 +690,9 @@ def get_dev():
 
 @app.get("/api/processes")
 def get_proc():
-    from core.audio_capture import SystemAudioCapture
+    from core.audio_capture import MAC_AUDIO, SystemAudioCapture
+    if MAC_AUDIO:
+        return {"processes": [], "helper_ok": False, "source": "virtual-device"}
     try:
         return SystemAudioCapture.list_audio_processes_info()
     except Exception as exc:

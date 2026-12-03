@@ -10,6 +10,7 @@ from collections import deque
 from loguru import logger
 import re
 import json
+import sys
 
 
 class ErrorSeverity(Enum):
@@ -55,7 +56,10 @@ class AudioDeviceError(TranscribeError):
 
 class VirtualCableUnavailable(AudioDeviceError):
     def __init__(self):
-        super().__init__("VB-CABLE playback is unavailable. Enable CABLE Input in Windows.")
+        if sys.platform == "darwin":
+            super().__init__("BlackHole 2ch is unavailable. Install it to enable voice output.")
+        else:
+            super().__init__("VB-CABLE playback is unavailable. Enable CABLE Input in Windows.")
 
 class ModelLoadError(TranscribeError):
     error_type = "model_load"

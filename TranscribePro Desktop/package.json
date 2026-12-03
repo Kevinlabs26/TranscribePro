@@ -15,6 +15,7 @@
     "prepare:audio-ffmpeg": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-audio-ffmpeg.ps1",
     "dist": "npm run build && npm run prepare:python && npm run prepare:native && npm run prepare:audio-ffmpeg && npx electron-builder",
     "dist:byo": "npm run dist",
+    "dist:mac": "bash scripts/prepare-mac-arm64.sh && npm run build:byo && electron-builder --config electron-builder.mac.yml --mac dmg --arm64 --publish never",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.electron.json",
     "test:unit": "vitest run",
     "test": "npm run prepare:python && .runtime\\python314\\python.exe -I -m pytest tests/ -v --basetemp .pytest-tmp",

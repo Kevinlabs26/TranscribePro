@@ -1,0 +1,32 @@
+appId: com.transcribepro.desktop
+productName: TranscribePro
+artifactName: TranscribePro-${version}-mac-${arch}-call-untested.${ext}
+
+directories:
+  output: release/mac-arm64
+  buildResources: build
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - '!**/.env'
+
+extraResources:
+  - { from: ../LICENSE, to: LICENSE }
+  - { from: ../NOTICE, to: NOTICE }
+  - { from: core, to: core, filter: ["**/*.py"] }
+  - { from: config.py, to: config.py }
+  - { from: .runtime/mac-arm64/python, to: python, filter: ["**/*", "!**/__pycache__/**"] }
+  - { from: .runtime/mac-arm64/licenses, to: licenses/ffmpeg }
+  - { from: build/icon-256.png, to: build/icon-256.png }
+
+mac:
+  category: public.app-category.productivity
+  icon: build/app-icon-1024.png
+  target: [{ target: dmg, arch: [arm64] }]
+  minimumSystemVersion: "14.0"
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
+  extendInfo:
+    NSMicrophoneUsageDescription: "TranscribePro uses your microphone and the selected virtual audio input for live transcription."

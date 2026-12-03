@@ -62,10 +62,11 @@ if (app.isPackaged) {
 // 
 // ============================================================
 function resolveAppIcon(): string {
+  const icon = process.platform === 'darwin' ? 'icon-256.png' : 'icon.ico'
   if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'build', 'icon.ico')
+    return path.join(process.resourcesPath, 'build', icon)
   }
-  return path.resolve(app.getAppPath(), 'build', 'icon.ico')
+  return path.resolve(app.getAppPath(), 'build', icon)
 }
 
 function createMainWindow(): void {

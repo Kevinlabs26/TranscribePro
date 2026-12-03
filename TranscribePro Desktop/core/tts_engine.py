@@ -2,6 +2,8 @@ import asyncio
 import io
 import locale
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import wave
@@ -416,9 +418,43 @@ class TTSManager:
             except Exception:
                 pass
 
+    @staticmethod
+    def _synthesize_macos_voice(text, language):
+        import soundfile as sf
+
+        try:
+            args = ["/usr/bin/say"]
+            if language:
+                locale_name = language.lower().replace("-", "_")
+                primary = locale_name.split("_")[0]
+                result = subprocess.run([*args, "-v", "?"], capture_output=True, check=True, timeout=10)
+                voices = []
+                for line in result.stdout.decode("utf-8").splitlines():
+                    match = re.match(r"^(.+?)\s+([a-z]{2,3}[_-][A-Z]{2})\s+#", line)
+                    if match and match[2].lower().replace("-", "_").split("_")[0] == primary:
+                        voices.append((match[1].strip(), match[2].lower().replace("-", "_")))
+                if not voices:
+                    raise TTSUnavailable(f"No installed macOS voice for {language}.")
+                voice = next((name for name, tag in voices if tag == locale_name), voices[0][0])
+                args.extend(["-v", voice])
+            with tempfile.TemporaryDirectory() as directory:
+                audio = Path(directory) / "speech.aiff"
+                subprocess.run([*args, "-o", str(audio)], input=text.encode("utf-8"),
+                               capture_output=True, check=True, timeout=45)
+                samples, rate = sf.read(audio, dtype="float32")
+                if not len(samples):
+                    raise TTSUnavailable("The macOS voice returned no audio.")
+                output = io.BytesIO()
+                sf.write(output, samples, rate, format="WAV", subtype="PCM_16")
+                return output.getvalue(), "audio/wav"
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            raise TTSUnavailable(f"macOS voice synthesis failed: {exc}") from exc
+
     async def _synthesize_sapi(self, text, language=None):
         # Speak() blocks for seconds — running it on the event loop froze the
         # WS heartbeat and every API route. Delegate to a worker thread.
+        if sys.platform == "darwin":
+            return await asyncio.to_thread(self._synthesize_macos_voice, text, language)
         if language is None:
             return await asyncio.to_thread(self._synthesize_sapi_sync, text)
         return await asyncio.to_thread(self._synthesize_sapi_sync, text, language)

@@ -174,6 +174,7 @@ export const api = {
  /** Audio device list */
   getDevices: () =>
     request<{
+      mac_audio?: boolean
       system_loopback: { id: string; name: string; is_input: boolean; is_loopback: boolean }[]
       microphones: { id: string; name: string; is_input: boolean; is_loopback: boolean }[]
       outputs: { id: string; name: string; is_input: boolean; is_loopback: boolean }[]

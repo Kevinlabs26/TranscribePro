@@ -457,6 +457,7 @@
   "console.output_auto": "自动 · 优先虚拟声卡",
   "console.output_virtual_only": "仅走虚拟声卡（VB-CABLE）",
   "console.output_virtual_missing": "虚拟声卡不可用，播报已暂停。请在 Windows 中启用 CABLE Input。",
+  "console.output_blackhole_missing": "请安装 BlackHole 2ch 来发送译文语音。设备不可用时，播报会暂停。",
   "console.stream_active": "运行中",
   "console.stream_stopped": "已停止",
   "console.stopping_short": "停止中…",

@@ -57,6 +57,11 @@ export class PythonDaemon {
 
  /** Python */
   private get pythonExe(): string {
+    if (process.platform === 'darwin') {
+      return app.isPackaged
+        ? path.join(process.resourcesPath, 'python', 'bin', 'python3')
+        : 'python3'
+    }
     if (app.isPackaged) {
  // : PyInstaller daemon Python
       const bundled = path.join(process.resourcesPath, 'transcribepro-daemon.exe')
@@ -158,11 +163,11 @@ export class PythonDaemon {
     const root = this.projectRoot
 
  // PyInstaller exe ( .py )
-    const isBundled = !exe.endsWith('.py') && !exe.endsWith('python.exe') && !exe.endsWith('python')
+    const isBundled = path.basename(exe) === 'transcribepro-daemon.exe'
 
     const args = isBundled
  ? [] // PyInstaller exe
-      : ['-I', '-c', `import sys, runpy; sys.path.insert(0, ${JSON.stringify(root)}); runpy.run_module("core.server", run_name="__main__")`]
+      : ['-I', '-B', '-c', `import sys, runpy; sys.path.insert(0, ${JSON.stringify(root)}); runpy.run_module("core.server", run_name="__main__")`]
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,

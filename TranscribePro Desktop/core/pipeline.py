@@ -6,7 +6,7 @@ from itertools import count
 from loguru import logger
 import numpy as np
 from config import settings
-from core.audio_capture import AudioPlayback, ProcessAudioCapture, SystemAudioCapture, MicrophoneCapture
+from core.audio_capture import MAC_AUDIO, MAC_RECEIVE_DEVICE, AudioPlayback, ProcessAudioCapture, SystemAudioCapture, MicrophoneCapture
 from core.asr_streaming import PartialThrottle, create_streaming_asr
 from core.vad import VADProcessor
 from core.asr_engine import asr_manager
@@ -138,7 +138,9 @@ class AudioTranslationPipeline:
             self._start_speech_worker()
             return
         
-        if self.direction == PipelineDirection.RECEIVE and self.process_id:
+        if self.direction == PipelineDirection.RECEIVE and MAC_AUDIO and not (self.device_id or "").startswith("mic:"):
+            self.capture = MicrophoneCapture(device_id=MAC_RECEIVE_DEVICE, sample_rate=16000, channels=2)
+        elif self.direction == PipelineDirection.RECEIVE and self.process_id:
             self.capture = ProcessAudioCapture(self.process_id, sample_rate=16000)
         elif self.direction == PipelineDirection.RECEIVE and (self.device_id or "").startswith("mic:"):
             self.capture = MicrophoneCapture(

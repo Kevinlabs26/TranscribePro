@@ -59,6 +59,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const targetLangOptions = languageOptions(t, { includeAuto: false })
  // 
   const [recvDevices, setRecvDevices] = useState<{ label: string; val: string }[]>([])
+  const [macAudio, setMacAudio] = useState(false)
   const [sendDevices, setSendDevices] = useState<{ label: string; val: string }[]>([])
   const [outputDevices, setOutputDevices] = useState<{ label: string; val: string }[]>([])
   const [routes, setRoutes] = useState(DEFAULT_ROUTES)
@@ -171,16 +172,18 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       try {
         const d = await api.getDevices()
         if (!active) return
-        const recv: { label: string; val: string }[] = [{ label: t('receive.device_default_system', 'System Audio (Default)'), val: 'system:default' }]
+        const mac = d.mac_audio === true
+        setMacAudio(mac)
+        const recv = [{ label: mac ? 'BlackHole 16ch' : t('receive.device_default_system', 'System Audio (Default)'), val: 'system:default' }]
         for (const dev of d.system_loopback)
-          recv.push({ label: `🖥 ${dev.name}`, val: dev.id })
+          if (dev.id !== 'system:default') recv.push({ label: `🖥 ${dev.name}`, val: dev.id })
         for (const mic of d.microphones)
           recv.push({ label: `🎤 ${mic.name}`, val: `mic:${mic.id}` })
         setRecvDevices(recv)
 
         const send: { label: string; val: string }[] = [{ label: t('receive.device_default_mic', 'Default Microphone'), val: 'mic:default' }]
         for (const mic of d.microphones)
-          send.push({ label: mic.name, val: `mic:${mic.id}` })
+          if (!mac || !mic.name.startsWith('BlackHole ')) send.push({ label: mic.name, val: `mic:${mic.id}` })
         setSendDevices(send)
 
         const outputs = [
@@ -193,18 +196,18 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         for (const output of devices) {
           if (output.id !== 'vb-cable') outputs.push({ label: output.name, val: output.id })
         }
-        setOutputDevices(outputs)
+        setOutputDevices(mac ? [{ label: 'BlackHole 2ch', val: 'vb-cable' }] : outputs)
       } catch {}
     }
     load()
     window.addEventListener('focus', load)
-    const timer = selectedOutputDevice === 'vb-cable' ? window.setInterval(load, 5000) : undefined
+    const timer = macAudio || selectedOutputDevice === 'vb-cable' ? window.setInterval(load, 5000) : undefined
     return () => {
       active = false
       window.removeEventListener('focus', load)
       window.clearInterval(timer)
     }
-  }, [selectedOutputDevice, t])
+  }, [macAudio, selectedOutputDevice, t])
 
   // Apply choices from first-run wizard
   useEffect(() => {
@@ -282,12 +285,13 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   }, [])
 
   useEffect(() => {
+    if (macAudio) return
     refreshProcesses()
     // WASAPI sessions only appear while apps have audio open; poll so the
     // dropdown fills in when Zoom/Chrome starts playing without manual refresh.
     const timer = window.setInterval(refreshProcesses, 4000)
     return () => window.clearInterval(timer)
-  }, [refreshProcesses])
+  }, [macAudio, refreshProcesses])
 
  // WS 
   const handleEvent = useCallback((ev: WSEvent) => {
@@ -432,7 +436,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       ? { last_receive_source_lang: source, last_receive_target_lang: target }
       : {
           last_send_source_lang: source, last_send_target_lang: target,
-          last_send_input_device: device, last_send_output_device: selectedOutputDevice,
+          last_send_input_device: device, last_send_output_device: macAudio ? 'vb-cable' : selectedOutputDevice,
           last_send_transcribe_only: transcribeOnly,
         }
     ).catch((error: Error) => pushToast({
@@ -445,8 +449,8 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       target_lang: target,
       device_id: device,
       ...(direction === 'receive'
-        ? { process_id: selectedProcess ? Number(selectedProcess) : undefined }
-        : { output_device: selectedOutputDevice, transcribe_only: transcribeOnly }),
+        ? { process_id: !macAudio && selectedProcess ? Number(selectedProcess) : undefined }
+        : { output_device: macAudio ? 'vb-cable' : selectedOutputDevice, transcribe_only: transcribeOnly }),
     })
   }
 
@@ -544,15 +548,15 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
     ? sendStatus.output_device === null
     : transcribeOnly
   const inputDevice = (running && status.input_device) || selectedDevice || 'mic:default'
-  const outputDevice = (running && status.output_device) || selectedOutputDevice
+  const outputDevice = macAudio ? 'vb-cable' : (running && status.output_device) || selectedOutputDevice
   const outputAvailable = ['default', 'system', 'vb-cable'].includes(outputDevice)
     || outputDevices.some((device) => device.val === outputDevice)
-  const sendOutputDevice = (sendStatus.running && sendStatus.output_device) || selectedOutputDevice
+  const sendOutputDevice = macAudio ? 'vb-cable' : (sendStatus.running && sendStatus.output_device) || selectedOutputDevice
   const typedVisible = streamType === 'send' && typedOpen
   const showSpeechRoute = !sendTranscribeOnly || (typedVisible && !sendStatus.running)
   const cableWarning = showSpeechRoute && sendOutputDevice === 'vb-cable'
     && (virtualCableDetected === false || ((sendStatus.running || sendStatus.text_only) && speechOutput?.virtual_cable_unavailable))
-    ? t('console.output_virtual_missing')
+    ? macAudio ? t('console.output_blackhole_missing') : t('console.output_virtual_missing')
     : ''
   const canCancelSpeech = ((sendStatus.status === 'Stopping' && (!sendTranscribeOnly || sendStatus.text_only))
     || (sendStatus.text_only && (speechOutput?.pending ?? 0) > 0)) && speechOutput?.status !== 'cancelled'
@@ -847,7 +851,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           </div>
         ) : null}
 
-        {streamType === 'receive' ? (
+        {streamType === 'receive' ? (!macAudio && (
           <details className="ctrl-advanced">
             <summary
               className="ctrl-option-summary"
@@ -905,7 +909,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             </div>
             </div>
           </details>
-        ) : (
+        )) : (
           <div className="ctrl-row ctrl-row--devices" style={{ flexWrap: 'wrap', gap: 12 }}>
             <div className="ctrl-field">
               <span className="ctrl-label">{t('receive.device_label', 'Device')}</span>

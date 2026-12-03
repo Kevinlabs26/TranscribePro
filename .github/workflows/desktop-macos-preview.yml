@@ -1,0 +1,51 @@
+name: Apple Silicon Desktop Preview
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/mac-arm64-preview]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: TranscribePro Desktop
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: TranscribePro Desktop/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:unit
+      - run: npm run dist:mac
+      - name: Test the packaged Python and audio codecs
+        run: |
+          python="release/mac-arm64/mac-arm64/TranscribePro.app/Contents/Resources/python/bin/python3"
+          test -x "$python"
+          "$python" -I -B -m pytest -q tests/test_macos_audio_routes.py tests/test_tts_edge.py tests/test_tts_google.py
+          hdiutil verify release/mac-arm64/*.dmg
+          shasum -a 256 release/mac-arm64/*.dmg > release/mac-arm64/SHA256SUMS.txt
+      - name: Label the preview
+        run: |
+          printf '%s\n' '## Apple Silicon test build' \
+            '**Live two-way call audio has not been tested on a Mac.**' \
+            'The DMG uses ad hoc signing and is intended for local testing.' >> "$GITHUB_STEP_SUMMARY"
+          cp docs/MACOS_PREVIEW.md release/mac-arm64/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: TranscribePro-mac-arm64-unverified-call-preview
+          path: |
+            TranscribePro Desktop/release/mac-arm64/*.dmg
+            TranscribePro Desktop/release/mac-arm64/MACOS_PREVIEW.md
+            TranscribePro Desktop/release/mac-arm64/SHA256SUMS.txt
+          if-no-files-found: error

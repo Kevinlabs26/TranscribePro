@@ -457,6 +457,7 @@
   "console.output_auto": "自動 · 仮想ケーブルを優先",
   "console.output_virtual_only": "仮想ケーブルのみ（VB-CABLE）",
   "console.output_virtual_missing": "VB-CABLE が利用できません。CABLE Input が利用可能になるまで音声出力を一時停止します。",
+  "console.output_blackhole_missing": "通話に翻訳音声を送るには BlackHole 2ch をインストールしてください。利用できない間は再生を一時停止します。",
   "console.stream_active": "実行中",
   "console.stream_stopped": "停止",
   "console.stopping_short": "停止中…",

@@ -3,12 +3,17 @@ import threading
 import sounddevice as sd
 import soundcard as sc
 import os
+import sys
 import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
 from typing import List, Optional
 from loguru import logger
+
+MAC_AUDIO = sys.platform == "darwin"
+MAC_RECEIVE_DEVICE = "BlackHole 16ch"
+MAC_SEND_DEVICE = "BlackHole 2ch"
 
 def _fix_soundcard_propvariant():
     if os.name != "nt":
@@ -136,6 +141,10 @@ class SystemAudioCapture:
 
     @staticmethod
     def list_devices() -> List[AudioDevice]:
+        if MAC_AUDIO:
+            if any(device.name == MAC_RECEIVE_DEVICE for device in MicrophoneCapture.list_devices()):
+                return [AudioDevice(id="system:default", name=MAC_RECEIVE_DEVICE, is_loopback=True)]
+            return []
         import soundcard as sc
         devices = []
         try:
@@ -485,7 +494,12 @@ class MicrophoneCapture:
         try:
             return int(self.device_id)
         except ValueError:
-            return next((i for i, dev in enumerate(sd.query_devices()) if dev["name"] == self.device_id), None)
+            index = next((i for i, dev in enumerate(sd.query_devices())
+                          if dev["name"] == self.device_id and dev["max_input_channels"] > 0), None)
+            if MAC_AUDIO and index is None:
+                from core.errors import AudioDeviceError
+                raise AudioDeviceError(f"Audio input is unavailable: {self.device_id}")
+            return index
 
     def start(self):
         if self._stream:
@@ -495,7 +509,7 @@ class MicrophoneCapture:
             dev_idx = self.input_device()
 
             def callback(indata, frames, time, status):
-                data = indata[:, 0].copy()
+                data = indata.mean(axis=1) if self.channels > 1 else indata[:, 0].copy()
                 for cb in self._callbacks:
                     cb(data)
 
@@ -505,7 +519,8 @@ class MicrophoneCapture:
                 samplerate=self.sample_rate,
                 blocksize=480, # 30ms @ 16kHz
                 dtype=np.float32,
-                callback=callback
+                callback=callback,
+                **({"extra_settings": sd.CoreAudioSettings()} if MAC_AUDIO else {}),
             )
             self._stream.start()
             logger.info("MicrophoneCapture started")
@@ -572,6 +587,9 @@ class AudioPlayback:
 
     @staticmethod
     def _preferred_cable(devices):
+        if MAC_AUDIO:
+            return next(((i, device) for i, device in enumerate(devices)
+                         if device["name"] == MAC_SEND_DEVICE and device["max_output_channels"] == 2), None)
         hostapis = sd.query_hostapis()
         candidates = [
             (i, d) for i, d in enumerate(devices)
@@ -586,6 +604,9 @@ class AudioPlayback:
     def list_devices() -> List[AudioDevice]:
         import sounddevice as sd
         devices = sd.query_devices()
+        if MAC_AUDIO:
+            cable = AudioPlayback._preferred_cable(devices)
+            return [AudioDevice(id="vb-cable", name=MAC_SEND_DEVICE, is_input=False)] if cable else []
         outputs = [
             AudioDevice(id=str(index), name=device["name"], is_input=False)
             for index, device in enumerate(devices)
@@ -727,6 +748,13 @@ class AudioPlayback:
 
         try:
             device = self.device_id
+            if MAC_AUDIO:
+                self.device_id = "vb-cable"
+                cable = self._preferred_cable(sd.query_devices())
+                if cable is None:
+                    raise VirtualCableUnavailable()
+                self.uses_virtual_cable = True
+                return cable
             if device in (None, "", "default", "vb-cable"):
                 cable = self._preferred_cable(sd.query_devices())
                 if cable is not None:
@@ -751,6 +779,9 @@ class AudioPlayback:
     def check_microphone_route(self, microphone):
         if self.uses_virtual_cable:
             name = sd.query_devices(microphone.input_device(), "input")["name"].casefold()
+            if MAC_AUDIO and name.startswith("blackhole "):
+                from core.errors import AudioDeviceError
+                raise AudioDeviceError("Select your physical microphone in TranscribePro. BlackHole 2ch is the microphone input for the call app.")
             if name.startswith("cable output"):
                 from core.errors import AudioDeviceError
 
@@ -762,7 +793,10 @@ class AudioPlayback:
     def _device_options(self):
         device, info = self.check_device()
         host = sd.query_hostapis(info["hostapi"])["name"]
-        extra = sd.WasapiSettings(auto_convert=True) if host == "Windows WASAPI" else None
+        if MAC_AUDIO:
+            extra = sd.CoreAudioSettings()
+        else:
+            extra = sd.WasapiSettings(auto_convert=True) if host == "Windows WASAPI" else None
         return device, extra
 
     def _play(self, data, notify_started=None):

@@ -66,10 +66,10 @@ export const OnboardingFlow: React.FC<Props> = ({ onComplete }) => {
     try {
       const d = await api.getDevices()
       const recv: DeviceOpt[] = [
-        { label: t('receive.device_default_system', 'System Audio (Default)'), val: 'system:default' },
+        { label: d.mac_audio ? 'BlackHole 16ch' : t('receive.device_default_system', 'System Audio (Default)'), val: 'system:default' },
       ]
       for (const dev of d.system_loopback || []) {
-        recv.push({ label: `🖥 ${dev.name}`, val: dev.id })
+        if (dev.id !== 'system:default') recv.push({ label: `🖥 ${dev.name}`, val: dev.id })
       }
       for (const mic of d.microphones || []) {
         recv.push({ label: `🎤 ${mic.name}`, val: `mic:${mic.id}` })
