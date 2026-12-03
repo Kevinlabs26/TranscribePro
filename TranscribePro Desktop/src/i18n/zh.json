@@ -1109,6 +1109,6 @@
   "errors.action_energy_vad": "切换能量检测并重新监听",
   "errors.drain_timeout_title": "部分尾句尚未处理完成",
   "errors.drain_timeout_msg": "收尾处理已超时。已保存的原文和录音仍保留，可在历史中查看并重试缺失的译文。",
-  "history.retry_translation": "重试翻译",
+  "history.retry_translation": "重新翻译",
   "history.retrying_translation": "正在翻译…"
 }

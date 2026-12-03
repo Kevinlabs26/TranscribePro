@@ -93,16 +93,29 @@ interface Props {
   transcribeOnly: boolean
   copyProgress: SubtitleCopyProgress
   onCopyProgress: (direction: Direction, scope: number, through: number) => void
+  onRetryTranslation: (direction: Direction, part: SubtitleEntry) => Promise<void>
   splitView: boolean
   streamControl?: React.ReactNode
 }
 
 export const SubtitlePanel: React.FC<Props> = ({
-  entries, isRunning, streamType, transcribeOnly, copyProgress, onCopyProgress, splitView, streamControl,
+  entries, isRunning, streamType, transcribeOnly, copyProgress, onCopyProgress, onRetryTranslation, splitView, streamControl,
 }) => {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const { toast } = useFeedback()
+  const [retryingEntryId, setRetryingEntryId] = useState<number | null>(null)
+  const retryTranslation = useCallback(async (part: SubtitleEntry) => {
+    if (retryingEntryId !== null || !part.historyEntryId) return
+    setRetryingEntryId(part.historyEntryId)
+    try {
+      await onRetryTranslation(streamType, part)
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), 'error')
+    } finally {
+      setRetryingEntryId(null)
+    }
+  }, [retryingEntryId, onRetryTranslation, streamType, toast])
   const COLOR_OPTS = colorOptions(t)
   const listScrollRef = useRef<HTMLDivElement | null>(null)
   const stickToBottomRef = useRef(true)
@@ -476,6 +489,14 @@ export const SubtitlePanel: React.FC<Props> = ({
             {state && <span className={`sr-status${state === 'played' ? ' sr-played' : ''}`}
               role={icon ? 'img' : undefined} data-subtitle-status={state}
               aria-label={icon ? label : undefined} title={icon ? label : undefined}>{icon || label}</span>}
+            {state === 'translationFailed' && part.historyEntryId && part.sessionId && (
+              <button type="button" className="sr-retry" data-subtitle-status="retry" disabled={retryingEntryId !== null}
+                onClick={() => void retryTranslation(part)}>
+                {retryingEntryId === part.historyEntryId
+                  ? t('history.retrying_translation', 'Translating…')
+                  : t('history.retry_translation', 'Retry translation')}
+              </button>
+            )}
           </React.Fragment>
         )
       })
@@ -565,7 +586,7 @@ export const SubtitlePanel: React.FC<Props> = ({
         </div>
       </div>
     )
-  }, [textColor, fontSize, mode, highlightSource, highlightTarget, streamType, speakerIds.length, t, copyLine])
+  }, [textColor, fontSize, mode, highlightSource, highlightTarget, streamType, speakerIds.length, t, copyLine, retryingEntryId, retryTranslation])
   const renderedRows = useMemo(() => displayed.map(renderRow), [displayed, renderRow])
 
   return (

@@ -29,6 +29,7 @@ interface ConsolePageProps {
   subtitleEntries: Record<Direction, SubtitleEntry[]>
   copyProgress: Record<Direction, SubtitleCopyProgress>
   onCopyProgress: (direction: Direction, scope: number, through: number) => void
+  onRetryTranslation: (direction: Direction, part: SubtitleEntry) => Promise<void>
   subtitleSplitView: boolean
   onToggleSubtitleSplitView: () => void
   speechOutput?: SpeechOutputData | null
@@ -49,7 +50,7 @@ const TYPED_ERRORS: Record<string, string> = {
 
 export const ConsolePage: React.FC<ConsolePageProps> = ({
   streamType, streamStatus, sendCommand, subtitleEntries, speechOutput, copyProgress,
-  onCopyProgress, subtitleSplitView, onToggleSubtitleSplitView,
+  onCopyProgress, onRetryTranslation, subtitleSplitView, onToggleSubtitleSplitView,
 }) => {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -1084,6 +1085,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             entries={subtitleEntries[direction]}
             copyProgress={copyProgress[direction]}
             onCopyProgress={onCopyProgress}
+            onRetryTranslation={onRetryTranslation}
             isRunning={streamStatus[direction].running}
             streamType={direction}
               transcribeOnly={direction === 'send' && sendTranscribeOnly && !typedVisible}

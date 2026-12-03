@@ -325,6 +325,24 @@ const AppShell: React.FC = () => {
       return { ...prev, [direction]: { scope, through } }
     })
   }, [])
+  const retrySubtitleTranslation = useCallback(async (direction: Direction, part: SubtitleEntry) => {
+    if (!part.translationFailed || !part.historyEntryId || !part.sessionId) return
+    const result = await api.retryHistoryTranslation(part.sessionId, part.historyEntryId)
+    const map = liveSubtitleMaps.current[direction]
+    const current = map.get(part.sentenceId)
+    if (!current?.translationFailed || current.historyEntryId !== result.id || current.sessionId !== part.sessionId) return
+    const updated = { ...current, translatedText: result.text, translationFailed: false }
+    map.set(part.sentenceId, updated)
+    const entries = Array.from(map.values())
+    setLiveSubtitles(prev => ({ ...prev, [direction]: entries }))
+    if (entries.at(-1) === updated) {
+      window.electronAPI?.sendSubtitleUpdate(direction, {
+        sourceText: updated.sourceText,
+        translatedText: updated.translatedText,
+        isFinal: updated.isFinal,
+      })
+    }
+  }, [])
   const handleDaemonEvent = useCallback((event: WSEvent) => {
     window.dispatchEvent(new CustomEvent('transcribepro-ws', { detail: event }))
     if (event.type === 'speech_output') {
@@ -386,6 +404,8 @@ const AppShell: React.FC = () => {
         endMs: result.end_ms ?? previous?.endMs,
         speechStatus: previous?.speechStatus,
         translationFailed: result.translation_failed,
+        historyEntryId: result.history_entry_id,
+        sessionId: result.session_id,
         inputKind: result.input_kind ?? previous?.inputKind,
       }
       map.set(result.sentence_id, entry)
@@ -584,6 +604,7 @@ const AppShell: React.FC = () => {
     subtitleEntries: liveSubtitles,
     copyProgress,
     onCopyProgress: markSubtitlesCopied,
+    onRetryTranslation: retrySubtitleTranslation,
     subtitleSplitView,
     onToggleSubtitleSplitView: () => setSubtitleSplitView(open => !open),
   }

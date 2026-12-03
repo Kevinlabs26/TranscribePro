@@ -2161,7 +2161,7 @@ const SessionGroup = React.memo(function SessionGroup({
                     )}
                     <div className="hp-item-src">{e.source_text}</div>
                     <div className="hp-item-tgt">{e.translated_text}</div>
-                    {!e.translated_text && e.target_lang && e.source_text && e.id && (
+                    {!e.translated_text?.trim() && e.target_lang && e.source_text && e.id && (
                       <button type="button" className="hp-btn" disabled={retryingEntry !== null}
                         onClick={(event) => { event.stopPropagation(); void onRetryTranslation(e) }}>
                         {retryingEntry === e.id ? t('history.retrying_translation', 'Translating…') : t('history.retry_translation', 'Retry translation')}

@@ -106,6 +106,7 @@ class AudioTranslationPipeline:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self._session_id = f"{stamp}_{uuid4().hex}"
         self._session_name = f"{get_scene(self._scene)['label']} {stamp}"
+        self.failed_translation_ids: set[int] = set()
 
     def start(self):
         if self.playback:
@@ -667,8 +668,13 @@ class AudioTranslationPipeline:
                 translated_text, mt_provider = await mt_manager.translate(source_text, detected_lang, self.target_lang)
                 from core.zh_normalize import normalize_chinese_text
                 translated_text = normalize_chinese_text(translated_text, self.target_lang)
+                if not translated_text.strip():
+                    raise RuntimeError("The translation model returned an empty result.")
             except (Exception, asyncio.CancelledError):
                 data.update(is_final=True, translation_failed=True)
+                if entry_id:
+                    self.failed_translation_ids.add(entry_id)
+                    data.update(history_entry_id=entry_id, session_id=self._session_id)
                 translation_manager.emit("translation", dict(data))
                 if not typed:
                     stats_manager.record_transcription(source_text)

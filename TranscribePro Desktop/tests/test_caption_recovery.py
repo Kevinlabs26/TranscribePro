@@ -237,3 +237,47 @@ async def test_history_retry_updates_only_the_selected_missing_translation(recov
     assert response.status_code == 200 and response.json()["text"] == "你好世界"
     assert len(db.get_by_session("finished")) == 1
     assert client.post(f"/api/history/session/other/entry/{row}/translate", headers=headers).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_live_subtitle_retry_uses_the_new_model_and_updates_the_same_row(recovery, monkeypatch):
+    from fastapi.testclient import TestClient
+    from config import settings
+    from core.mt_engine import mt_manager
+    import core.server as server
+
+    pipeline, db, events = recovery
+    calls = []
+
+    async def translate(source, source_lang, target_lang):
+        calls.append((settings.text_model_id, source, source_lang, target_lang))
+        return (" " if settings.text_model_id == "wrong-model" else "你好世界", "test")
+
+    monkeypatch.setattr(mt_manager, "translate", translate)
+    monkeypatch.setattr(settings, "text_model_id", "wrong-model")
+    monkeypatch.setattr(server, "DAEMON_TOKEN", "test")
+    monkeypatch.setattr(server.translation_manager, "receive_pipeline", pipeline)
+    monkeypatch.setattr(server.translation_manager, "send_pipeline", None)
+    await pipeline._process_segment_async(segment())
+    failure = next(data for event, data in events if event == "translation" and data.get("translation_failed"))
+    session_id, entry_id = failure["session_id"], failure["history_entry_id"]
+    assert session_id == pipeline._session_id
+    assert db.get_session_entry(session_id, entry_id)["translated_text"] == ""
+
+    pending = db.add(source_text="unfinished", source_lang="en", target_lang="zh", session_id=session_id)
+    client = TestClient(server.app, headers={"X-TranscribePro-Token": "test"})
+    base = f"/api/history/session/{session_id}/entry"
+    assert client.post(f"{base}/{pending}/translate").status_code == 409
+    assert client.post(f"{base}/{entry_id}/translate").status_code == 502
+    assert db.get_session_entry(session_id, entry_id)["translated_text"] == ""
+
+    monkeypatch.setattr(settings, "text_model_id", "correct-model")
+    assert client.post(f"{base}/{entry_id}/translate").json() == {"id": entry_id, "text": "你好世界"}
+    assert client.post(f"{base}/{entry_id}/translate").status_code == 200
+    assert calls == [
+        ("wrong-model", "hello world", "en", "zh"),
+        ("wrong-model", "hello world", "en", "zh"),
+        ("correct-model", "hello world", "en", "zh"),
+    ]
+    assert db.get_session_entry(session_id, pending)["translated_text"] == ""
+    assert db.get_session_entry(session_id, entry_id)["translated_text"] == "你好世界"

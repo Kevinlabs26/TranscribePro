@@ -2221,6 +2221,20 @@ button, input, select, textarea {
 }
 .subtitle-row .sr-status:is([data-subtitle-status="queued"], [data-subtitle-status="synthesizing"], [data-subtitle-status="playing"]) { color: var(--orange); }
 .subtitle-row .sr-status[data-subtitle-status="translationFailed"] { color: var(--red); }
+.subtitle-row .sr-retry {
+  margin-inline-start: .45em;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  font-size: .85em;
+  cursor: pointer;
+  user-select: none;
+}
+.subtitle-row .sr-retry:hover:not(:disabled) { border-color: var(--orange); }
+.subtitle-row .sr-retry:disabled { opacity: .6; cursor: default; }
 .subtitle-row .sr-status:is([data-subtitle-status="failed"], [data-subtitle-status="skipped"]) {
   margin-inline-end: .25em;
   color: #fca5a5;

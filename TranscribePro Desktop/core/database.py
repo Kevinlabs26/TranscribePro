@@ -346,6 +346,12 @@ class HistoryDB:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def get_session_entry(self, session_id, entry_id):
+        row = get_conn().execute(
+            "SELECT * FROM history WHERE id = ? AND session_id = ?", (entry_id, session_id)
+        ).fetchone()
+        return dict(row) if row is not None else None
+
     def get_by_session(self, session_id):
         conn = get_conn()
         rows = conn.execute(

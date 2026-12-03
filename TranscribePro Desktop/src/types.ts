@@ -14,6 +14,8 @@ export interface TranslationResult {
   source_text: string
   is_final: boolean
   translation_failed?: boolean
+  history_entry_id?: number
+  session_id?: string
   input_kind?: 'typed'
   start_ms?: number
   end_ms?: number
@@ -236,6 +238,8 @@ export interface SubtitleEntry {
   endMs?: number
   speechStatus?: SpeechOutputData['status']
   translationFailed?: boolean
+  historyEntryId?: number
+  sessionId?: string
   inputKind?: 'typed'
 }
 

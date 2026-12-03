@@ -732,29 +732,40 @@ def clear_hist():
     return {"status": "ok"}
 
 
+_retrying_translation_ids: set[int] = set()
+
+
 @app.post("/api/history/session/{session_id}/entry/{entry_id}/translate")
 async def retry_history_translation(session_id: str, entry_id: int):
     from core.history import history_manager
     from core.mt_engine import mt_manager
-    for pipeline in (translation_manager.receive_pipeline, translation_manager.send_pipeline):
-        if pipeline and pipeline._session_id == session_id:
-            return JSONResponse(status_code=409, content={"error": "Stop the session before retrying translations."})
-    entry = next((item for item in history_manager.get_by_session(session_id) if item.id == entry_id), None)
+    entry = history_manager.get_session_entry(session_id, entry_id)
     if entry is None:
         return JSONResponse(status_code=404, content={"error": "History entry not found."})
-    if entry.translated_text:
+    if entry.translated_text.strip():
         return {"id": entry_id, "text": entry.translated_text}
     if not entry.source_text or not entry.target_lang:
         return JSONResponse(status_code=422, content={"error": "This entry has no source text or target language."})
+    for pipeline in (translation_manager.receive_pipeline, translation_manager.send_pipeline):
+        if pipeline and pipeline._session_id == session_id and entry_id not in pipeline.failed_translation_ids:
+            return JSONResponse(status_code=409, content={"error": "The original translation is still in progress."})
+    if entry_id in _retrying_translation_ids:
+        return JSONResponse(status_code=409, content={"error": "A retry is already in progress for this subtitle."})
+    _retrying_translation_ids.add(entry_id)
     try:
-        text, _provider = await mt_manager.translate(entry.source_text, entry.source_lang, entry.target_lang)
-    except Exception as exc:
-        return JSONResponse(status_code=502, content={"error": redact_text(str(exc))})
-    if not history_manager.update_translation(entry_id, text):
-        return JSONResponse(status_code=500, content={"error": "Could not save translation; original text is retained."})
-    from core.stats import stats_manager
-    stats_manager.record_mt(text)
-    return {"id": entry_id, "text": text}
+        try:
+            text, _provider = await mt_manager.translate(entry.source_text, entry.source_lang, entry.target_lang)
+            if not text.strip():
+                raise RuntimeError("The translation model returned an empty result.")
+        except Exception as exc:
+            return JSONResponse(status_code=502, content={"error": redact_text(str(exc))})
+        if not history_manager.update_translation(entry_id, text):
+            return JSONResponse(status_code=500, content={"error": "Could not save translation; original text is retained."})
+        from core.stats import stats_manager
+        stats_manager.record_mt(text)
+        return {"id": entry_id, "text": text}
+    finally:
+        _retrying_translation_ids.discard(entry_id)
 
 
 @app.post("/api/subtitles/summarize-selection")

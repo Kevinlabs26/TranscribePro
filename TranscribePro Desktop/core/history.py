@@ -62,6 +62,10 @@ class HistoryManager:
         raw = history_db.get_by_session(session_id)
         return [self._entry_from_row(r) for r in raw]
 
+    def get_session_entry(self, session_id, entry_id):
+        row = history_db.get_session_entry(session_id, entry_id)
+        return self._entry_from_row(row) if row is not None else None
+
     def speaker_counts(self, session_id):
         return history_db.speaker_counts(session_id)
 
