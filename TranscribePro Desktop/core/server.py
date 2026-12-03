@@ -194,15 +194,19 @@ async def handler(request, exc):
     )
 
 
+def _public_provider_profiles(profiles):
+    return [
+        {**profile, "api_key": "", "has_api_key": bool(profile.get("api_key"))}
+        for profile in profiles
+    ]
+
+
 @app.get("/api/settings")
 def get_s():
     _resolve_text_provider()
     data = settings.model_dump()
     data["tts_google_voices"] = GOOGLE_FRENCH_VOICES
-    data["provider_profiles"] = [
-        {**profile, "api_key": "", "has_api_key": bool(profile.get("api_key"))}
-        for profile in data.get("provider_profiles", [])
-    ]
+    data["provider_profiles"] = _public_provider_profiles(data.get("provider_profiles", []))
     # Never return raw secrets to the renderer.
     data["has_groq_api_key"] = False
     data["groq_api_key_count"] = 0
@@ -287,6 +291,7 @@ def set_s(d: dict):
         "mt_engine": settings.mt_engine,
         "tts_engine": settings.tts_engine,
         "offline_mode": settings.offline_mode,
+        **({"provider_profiles": _public_provider_profiles(settings.provider_profiles)} if "provider_profiles" in d else {}),
     }
 
 

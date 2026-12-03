@@ -123,6 +123,7 @@ export const api = {
       offline_mode?: boolean
       groq_api_key_count?: number
       has_groq_api_key?: boolean
+      provider_profiles?: AppSettings['provider_profiles']
     }>('/api/settings', {
       method: 'POST',
       body: JSON.stringify(data),

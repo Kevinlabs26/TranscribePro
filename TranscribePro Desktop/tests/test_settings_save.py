@@ -72,7 +72,7 @@ def test_save_merges_model_duplicates_per_provider_and_purpose(monkeypatch):
     selected = {**text, "id": "selected"}
     asr = {**text, "id": "asr", "type": "asr"}
     profiles = [
-        {"id": "groq", "models": [{**text, "name": f" {text['name']} "}, selected, asr]},
+        {"id": "groq", "api_key": "test-key", "models": [{**text, "name": f" {text['name']} "}, selected, asr]},
         {"id": "other", "models": [text]},
     ]
     settings = Settings(
@@ -84,8 +84,12 @@ def test_save_merges_model_duplicates_per_provider_and_purpose(monkeypatch):
 
     monkeypatch.setattr(server, "settings", settings)
     with TestClient(server.app, headers={"X-TranscribePro-Token": "secret"}) as client:
-        assert client.post("/api/settings", json={"provider_profiles": profiles}).status_code == 200
+        response = client.post("/api/settings", json={"provider_profiles": profiles})
+        assert response.status_code == 200
         saved = client.get("/api/settings").json()
+    assert response.json()["provider_profiles"] == saved["provider_profiles"]
+    assert response.json()["provider_profiles"][0]["api_key"] == ""
+    assert response.json()["provider_profiles"][0]["has_api_key"] is True
     assert saved["text_model_id"] == "selected"
     assert saved["provider_profiles"][0]["models"] == [selected, asr]
     assert saved["provider_profiles"][1]["models"] == [text]

@@ -7,6 +7,8 @@ on:
   push:
     tags:
       - "v*"
+      # v1.0.52 uses the exact installer that passed the local Defender scan.
+      - '!v1.0.52'
   workflow_dispatch:
     inputs:
       tag:

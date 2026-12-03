@@ -178,13 +178,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
   const { toast, confirm } = useFeedback()
 
   useEffect(() => {
-    if (providerDraftDirty) {
-      providerTestRevision.current += 1
-      setProviderTests({})
-    }
-  }, [providerDraftDirty, settings?.provider_profiles])
-
-  useEffect(() => {
     setMessage('')
     pageRef.current?.closest('.main-area')?.scrollTo({ top: 0 })
     // The web preview scrolls the document; the desktop has its own scroll container.
@@ -611,6 +604,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
   // Save button back to its idle state. Every editing helper routes
   // through this so the button state stays in sync with reality.
   const markProviderDraftDirty = () => {
+    providerTestRevision.current += 1
+    setProviderTests({})
     setProviderDraftDirty(true)
     setSaveStatus((current) => (current === 'saved' ? 'idle' : current))
   }
@@ -623,7 +618,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
         profile.id === profileId ? { ...profile, [key]: value } : profile,
       ),
     })
-    setProviderDraftDirty(true)
+    markProviderDraftDirty()
   }
 
   const addProviderProfile = (preset?: ProviderPreset) => {
@@ -657,16 +652,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       asr_engine: 'custom_openai',
     })
     setSelectedProviderId(id)
-    setProviderDraftDirty(true)
+    markProviderDraftDirty()
   }
 
   const saveProviderProfiles = async () => {
     if (!settings) return
+    const revision = providerTestRevision.current
     setSaving(true)
     setSaveStatus('saving')
     setSaveError('')
     try {
-      await api.updateSettings({ provider_profiles: settings.provider_profiles })
+      const saved = await api.updateSettings({ provider_profiles: settings.provider_profiles })
+      if (revision !== providerTestRevision.current) {
+        setSaveStatus('idle')
+        setSaving(false)
+        return
+      }
+      const profiles = saved.provider_profiles
+      if (profiles) setSettings((current) => current && { ...current, provider_profiles: profiles })
       setProviderDraftDirty(false)
       setSaveStatus('saved')
       setSaving(false)
@@ -688,7 +691,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
     const profiles = settings.provider_profiles.filter((profile) => profile.id !== profileId)
     setSettings({ ...settings, provider_profiles: profiles })
     setSelectedProviderId(profiles[0]?.id || '')
-    setProviderDraftDirty(true)
+    markProviderDraftDirty()
   }
 
   const testProviderProfile = async (profileId: string) => {
@@ -744,7 +747,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
           }],
         })
     setSettings({ ...settings, provider_profiles: profiles })
-    setProviderDraftDirty(true)
+    markProviderDraftDirty()
     setAddingModelType(null)
     setModelNameDraft('')
   }
@@ -755,7 +758,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       ? profile
       : { ...profile, models: (profile.models || []).filter((model) => model.id !== modelId) })
     setSettings({ ...settings, provider_profiles: profiles })
-    setProviderDraftDirty(true)
+    markProviderDraftDirty()
   }
 
   const saveProviderModelName = (profileId: string, modelId: string) => {
@@ -770,7 +773,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
             : model),
         })
     setSettings({ ...settings, provider_profiles: profiles })
-    setProviderDraftDirty(true)
+    markProviderDraftDirty()
     setEditingModelId(null)
   }
 
