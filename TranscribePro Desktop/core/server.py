@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse, Response
+from pydantic import BaseModel, ConfigDict, StrictBool
 from starlette.background import BackgroundTask
 from loguru import logger
 from config import GOOGLE_FRENCH_VOICES, LOGS_DIR, settings, save_settings
@@ -737,6 +738,57 @@ def clear_hist():
     from core.history import history_manager
     history_manager.clear()
     return {"status": "ok"}
+
+
+class ClearLocalDataRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    history: StrictBool = False
+    recordings: StrictBool = False
+    stats: StrictBool = False
+    cache: StrictBool = False
+
+
+@app.post("/api/data/clear")
+async def clear_local_data(request: ClearLocalDataRequest):
+    from core.cache import translation_cache
+    from core.history import history_manager
+    from core.recorder import audio_recorder
+    from core.session_artifacts import clear_all as clear_session_artifacts
+    from core.stats import stats_manager
+
+    if translation_manager.receive_pipeline or translation_manager.send_output_busy or audio_recorder.is_recording:
+        return JSONResponse(status_code=409, content={"code": "session_active", "error": "Stop the active session before clearing local data."})
+
+    result = {"history": False, "recordings_deleted": 0, "stats": False, "cache": False, "errors": []}
+    for name, clear in (
+        ("history", history_manager.clear),
+        ("stats", stats_manager.clear),
+        ("cache", translation_cache.clear),
+    ):
+        if getattr(request, name):
+            try:
+                clear()
+                if name == "history":
+                    clear_session_artifacts()
+                result[name] = True
+            except Exception:
+                logger.exception("Could not clear local {}", name)
+                result["errors"].append(name)
+
+    if request.recordings:
+        try:
+            for path in audio_recorder.dir.glob("rec_*.wav"):
+                if path.is_file() and not path.is_symlink():
+                    if audio_recorder.delete_recording(path.name):
+                        result["recordings_deleted"] += 1
+                    elif "recordings" not in result["errors"]:
+                        result["errors"].append("recordings")
+        except OSError:
+            logger.exception("Could not enumerate local recordings")
+            if "recordings" not in result["errors"]:
+                result["errors"].append("recordings")
+    return {"status": "partial" if result["errors"] else "ok", **result}
 
 
 _retrying_translation_ids: set[int] = set()

@@ -84,6 +84,11 @@ class StatsManager:
     def flush(self):
         if self.dirty:
             self.save()
+    def clear(self):
+        self.fp.unlink(missing_ok=True)
+        self.d = {**DEFAULT_STATS, "daily_stats": {}}
+        self._ensure_first_use_date()
+
     def record_translation(self, src, tgt):
         self.record_transcription(src)
         self.record_mt(tgt)

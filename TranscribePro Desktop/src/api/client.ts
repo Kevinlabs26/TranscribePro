@@ -491,12 +491,11 @@ export const api = {
       models: { path: string; exists: boolean; files?: number; bytes?: number }
     }>('/api/data/paths'),
 
-  /** Clear local user data (history / recordings / stats / optional glossary). Keeps API keys & models. */
+  /** Clear local history, recordings, stats and translation cache. */
   clearLocalData: (opts?: {
     history?: boolean
     recordings?: boolean
     stats?: boolean
-    glossary?: boolean
     cache?: boolean
   }) =>
     request<{
@@ -504,7 +503,6 @@ export const api = {
       history: boolean
       recordings_deleted: number
       stats: boolean
-      glossary: boolean
       cache: boolean
       errors: string[]
     }>('/api/data/clear', {
@@ -513,7 +511,6 @@ export const api = {
         history: opts?.history ?? true,
         recordings: opts?.recordings ?? true,
         stats: opts?.stats ?? true,
-        glossary: opts?.glossary ?? false,
         cache: opts?.cache ?? true,
       }),
     }),

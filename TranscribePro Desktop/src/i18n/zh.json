@@ -999,7 +999,7 @@
   "recordings.msg_deleted": "已删除录音",
   "settings.advanced.clear_data_btn": "清除数据",
   "settings.advanced.clear_data_failed": "无法清除本地数据",
-  "settings.advanced.clear_data_label": "本地缓存",
+  "settings.advanced.clear_data_label": "本地数据",
   "settings.advanced.clear_data_title": "清除本地数据",
   "settings.advanced.logs_open_failed": "无法打开日志文件夹",
   "settings.advanced.logs_opened": "已打开日志文件夹",

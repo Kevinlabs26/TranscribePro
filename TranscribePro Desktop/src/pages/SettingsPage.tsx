@@ -270,7 +270,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       title: t('settings.advanced.clear_data_title', 'Clear local data'),
       message: t(
         'settings.advanced.clear_data_confirm',
-        'Delete history, recordings, stats and translation cache on this PC?\n\nAPI keys, settings and downloaded models are kept. Glossary is kept unless you also clear it in a second step.',
+        'Delete history, recordings, stats and translation cache on this PC?\n\nAPI keys, settings, glossary and downloaded models are kept.',
       ),
       danger: true,
       confirmLabel: t('settings.advanced.clear_data_btn', 'Clear data'),
@@ -282,15 +282,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
         history: true,
         recordings: true,
         stats: true,
-        glossary: false,
         cache: true,
       })
-      // Wipe client-side caches used by History UI
-      try {
-        localStorage.removeItem('transcribepro.sessionBriefs.v1')
-        localStorage.removeItem('transcribepro.sessionSummaries.v1')
-        localStorage.removeItem('transcribepro.sessionReviewedActions.v1')
-      } catch { /* ignore */ }
+      if (res.history) {
+        try {
+          localStorage.removeItem('transcribepro.sessionBriefs.v1')
+          localStorage.removeItem('transcribepro.sessionSummaries.v1')
+          localStorage.removeItem('transcribepro.sessionReviewedActions.v1')
+        } catch { /* ignore */ }
+      }
       const msg =
         res.status === 'ok'
           ? t(

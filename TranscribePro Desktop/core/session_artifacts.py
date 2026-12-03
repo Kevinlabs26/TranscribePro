@@ -135,5 +135,5 @@ def clear_all() -> int:
         data = _load()
         sessions = data.get("sessions") or {}
         n = len(sessions) if isinstance(sessions, dict) else 0
-        _save(_empty())
+        _PATH.unlink(missing_ok=True)
         return n
