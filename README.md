@@ -39,7 +39,12 @@ npm run dev
 
 In the app, open **Settings → API** to configure your provider or local engines. Cloud providers may charge for usage.
 
-The [Desktop guide](TranscribePro%20Desktop/README.md) covers setup, tests, and Windows packaging. The [website guide](transcribepro-web/README.md) covers the Next.js site.
+The [Desktop guide](TranscribePro%20Desktop/README.md) covers setup, tests, and Windows packaging.
+
+## Repository layout
+
+- `TranscribePro Desktop/` — Windows app (Electron + React renderer, Python FastAPI daemon)
+- `TranscribePro Live Extension/` — Chrome MV3 extension and its Fastify gateway
 
 ## Contributing
 

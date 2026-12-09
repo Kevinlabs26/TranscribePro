@@ -34,7 +34,7 @@ git diff --cached --check
 git status --short --ignored
 ```
 
-The staged tree should contain the Desktop source and the public website, while
+The staged tree should contain the Desktop source, while
 `.env`, `config/`, `data/`, `logs/`, `recordings/`, `models/`, `.runtime/`,
 `node_modules/`, `dist*/`, `release/`, and `TranscribePro Live Extension/` remain
 outside the upload.
@@ -44,7 +44,7 @@ outside the upload.
 ```bash
 cd /path/to/TranscribePro
 git add .gitignore .gitattributes LICENSE SECURITY.md CONTRIBUTING.md README.md docs .github
-git add "TranscribePro Desktop" transcribepro-web -- ':!TranscribePro Desktop/.env' ':!TranscribePro Desktop/config/settings.json'
+git add "TranscribePro Desktop" -- ':!TranscribePro Desktop/.env' ':!TranscribePro Desktop/config/settings.json'
 # Live Extension remains excluded by the root .gitignore.
 
 git status   # review carefully
@@ -94,4 +94,4 @@ Or attach `release/*.exe` manually to a GitHub Release.
 
 ## Scope
 
-Public repo = **TranscribePro for Windows + `transcribepro-web/`**. The Live Extension and hosted Cloud backends remain excluded until their own release checklist is complete.
+Public repo = **TranscribePro for Windows**. The Live Extension and hosted Cloud backends remain excluded until their own release checklist is complete.

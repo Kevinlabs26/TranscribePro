@@ -101,7 +101,7 @@ Thumbs.db
 **/public/downloads/*.zip
 **/public/downloads/*.exe
 
-# Local website preview snapshots (the source and real export live in transcribepro-web/)
+# Local HTML snapshots created while inspecting rendered pages
 /*.html
 
 # Temporary files created while inspecting or extracting source snippets
