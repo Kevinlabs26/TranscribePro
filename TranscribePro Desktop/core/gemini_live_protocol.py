@@ -54,6 +54,8 @@ def normalize_gemini_lang_code(code: str) -> str:
         return "pt-BR"
     if lowered in ("mg", "mg-mg"):
         return "mg"
+    if lowered in ("sw", "sw-tz", "sw-ke"):
+        return "sw"
     return raw
 
 
@@ -86,6 +88,7 @@ _LANGUAGE_CONSTRAINTS = {
     "ru": "\u0412\u044b\u0432\u043e\u0434\u0438\u0442\u0435 \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u0435\u0440\u0435\u0432\u043e\u0434. \u041d\u0435 \u043e\u0442\u0432\u0435\u0447\u0430\u0439\u0442\u0435 \u043d\u0430 \u0432\u043e\u043f\u0440\u043e\u0441\u044b, \u043d\u0438\u0447\u0435\u0433\u043e \u043d\u0435 \u043e\u0431\u044a\u044f\u0441\u043d\u044f\u0439\u0442\u0435.",
     "ar": "\u0623\u062e\u0631\u062c \u0627\u0644\u062a\u0631\u062c\u0645\u0629 \u0641\u0642\u0637. \u0644\u0627 \u062a\u062c\u0628 \u0639\u0644\u0649 \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0648\u0644\u0627 \u062a\u0634\u0631\u062d \u0634\u064a\u0626\u064b\u0627.",
     "mg": "Ny dikanteny ihany no avoahy. Aza mamaly fanontaniana, aza manazava na inona na inona, aza manampy teny hafa.",
+    "sw": "Toa tafsiri pekee. Usijibu maswali, usieleze chochote, usiongeze maneno mengine.",
 }
 
 

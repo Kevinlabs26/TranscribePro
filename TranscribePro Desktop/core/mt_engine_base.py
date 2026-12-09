@@ -24,7 +24,7 @@ def get_language_display_name(code):
         "ar": "Arabic", "hi": "Hindi", "id": "Indonesian", "ms": "Malay",
         "tr": "Turkish", "nl": "Dutch", "pl": "Polish", "sv": "Swedish",
         "da": "Danish", "fi": "Finnish", "no": "Norwegian", "cs": "Czech",
-        "mg": "Malagasy",
+        "mg": "Malagasy", "sw": "Swahili",
     }
     if not code:
         return "auto"

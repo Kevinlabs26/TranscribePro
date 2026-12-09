@@ -658,3 +658,24 @@ def test_gemini_live_malagasy_setup_and_language_mapping():
     assert recognized_language("Malagasy") == "mg"
     assert language_display_name("mg") == "Malagasy"
     assert get_language_display_name("mg") == "Malagasy"
+
+
+def test_gemini_live_swahili_setup_and_language_mapping():
+    from core.mt_engine_base import get_language_display_name
+    from core.zh_normalize import language_display_name, recognized_language
+
+    to_swahili = build_setup_message("gemini-4-live-translate", "zh", "sw")["setup"]
+    assert to_swahili["generationConfig"]["translationConfig"]["targetLanguageCode"] == "sw"
+    instruction_sw = to_swahili["systemInstruction"]["parts"][0]["text"]
+    assert "into sw." in instruction_sw
+    assert "Toa tafsiri pekee." in instruction_sw
+
+    from_swahili = build_setup_message("gemini-4-live-translate", "sw-KE", "zh")["setup"]
+    assert from_swahili["inputAudioTranscription"] == {}
+    instruction_zh = from_swahili["systemInstruction"]["parts"][0]["text"]
+    assert "from sw into zh-Hans" in instruction_zh
+
+    assert recognized_language("sw") == "sw"
+    assert recognized_language("Swahili") == "sw"
+    assert language_display_name("sw") == "Swahili"
+    assert get_language_display_name("sw") == "Swahili"

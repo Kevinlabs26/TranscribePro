@@ -30,6 +30,7 @@ export const LANGUAGE_CODES = [
   'no',
   'cs',
   'mg',
+  'sw',
 ] as const;
 
 export type LanguageCode = (typeof LANGUAGE_CODES)[number];
@@ -70,6 +71,7 @@ const LANG_FALLBACKS: Record<string, string> = {
   no: 'Norwegian',
   cs: 'Czech',
   mg: 'Malagasy',
+  sw: 'Swahili',
   general: 'General',
 };
 

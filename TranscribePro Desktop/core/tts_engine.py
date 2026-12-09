@@ -63,6 +63,7 @@ EDGE_DEFAULT_VOICES = {
     "da": "da-DK-ChristelNeural", "fi": "fi-FI-NooraNeural",
     "no": "nb-NO-PernilleNeural", "nb": "nb-NO-PernilleNeural",
     "cs": "cs-CZ-VlastaNeural",
+    "sw": "sw-TZ-RehemaNeural",
 }
 
 # Console languages without a Microsoft Edge neural voice (use Gemini Live or OpenAI TTS).

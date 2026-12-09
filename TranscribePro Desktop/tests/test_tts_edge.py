@@ -36,6 +36,8 @@ def edge(monkeypatch):
     ("en-US", "en-US-JennyNeural"),
     ("it", "it-IT-ElsaNeural"),
     ("no", "nb-NO-PernilleNeural"),
+    ("sw", "sw-TZ-RehemaNeural"),
+    ("sw-KE", "sw-TZ-RehemaNeural"),
 ])
 def test_live_edge_selects_target_voice_and_returns_mp3(edge, language, expected):
     data, mime = asyncio.run(TTSManager().synthesize("test", language=language, engine="edge"))
