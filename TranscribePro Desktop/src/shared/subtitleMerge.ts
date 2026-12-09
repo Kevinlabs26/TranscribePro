@@ -65,6 +65,7 @@ export function shouldMerge(
 ): boolean {
   const o = { ...DEFAULTS, ...opts }
   if (o.level === 'off') return false
+  if (prev.entryKind === 'resume_divider' || next.entryKind === 'resume_divider') return false
   if (prev.inputKind === 'typed' || next.inputKind === 'typed') return false
   if (prev.speakerId !== next.speakerId) return false
 

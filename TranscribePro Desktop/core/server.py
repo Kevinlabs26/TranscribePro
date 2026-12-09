@@ -128,6 +128,11 @@ def pipeline_status(direction):
         "status": "Stopping" if getattr(pipeline, "_stopping", False) else "Running" if running else "Stopped",
         "running": running,
     }
+    if pipeline is not None:
+        data.update(
+            session_id=getattr(pipeline, "_session_id", None),
+            resumed=bool(getattr(pipeline, "_resumed", False)),
+        )
     if direction == "send" and pipeline:
         playback = getattr(pipeline, "playback", None)
         data.update(
@@ -1954,14 +1959,25 @@ async def ws_stream(ws: WebSocket):
             try:
                 if cmd == "start_receive":
                     await translation_manager.start_receive(
-                        msg.get("source_lang", "en"), msg.get("target_lang", "zh"), msg.get("device_id"), process_id=msg.get("process_id"))
+                        msg.get("source_lang", "en"),
+                        msg.get("target_lang", "zh"),
+                        msg.get("device_id"),
+                        process_id=msg.get("process_id"),
+                        resume_session_id=msg.get("resume_session_id"),
+                    )
                     send_status("receive")
                 elif cmd == "stop_receive":
                     await translation_manager.stop_receive()
                     send_status("receive")
                 elif cmd == "start_send":
                     await translation_manager.start_send(
-                        msg.get("source_lang", "zh"), msg.get("target_lang", "en"), msg.get("device_id"), msg.get("output_device"), msg.get("transcribe_only"))
+                        msg.get("source_lang", "zh"),
+                        msg.get("target_lang", "en"),
+                        msg.get("device_id"),
+                        msg.get("output_device"),
+                        msg.get("transcribe_only"),
+                        resume_session_id=msg.get("resume_session_id"),
+                    )
                     send_status("send")
                 elif cmd == "stop_send":
                     await translation_manager.stop_send()

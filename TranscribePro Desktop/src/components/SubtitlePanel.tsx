@@ -33,6 +33,7 @@ import { normalizeSubtitleMode } from '../shared/subtitleMode'
 import { finalizedSubtitles, selectedSubtitleText } from '../shared/subtitleSelection'
 import type { ResolvedTheme } from '../shared/theme'
 import { getCurrentResolvedTheme, resolvePanelSubtitleColor } from '../shared/subtitleColor'
+import { isResumeDivider } from '../shared/sessionResume'
 
 const SPEAKER_COLORS = [
   '#4fc3f7', '#ffd54f', '#81c784', '#f06292',
@@ -204,6 +205,7 @@ export const SubtitlePanel: React.FC<Props> = ({
   }, [])
 
   const filtered = useMemo(() => entries.filter((e) => {
+    if (isResumeDivider(e)) return !search && spkFilter === FILTER_ALL
     if (spkFilter !== FILTER_ALL && e.speakerId !== spkFilter) return false
     if (search) {
       const kw = search.toLowerCase()
@@ -224,6 +226,14 @@ export const SubtitlePanel: React.FC<Props> = ({
       toSimplifiedChinese,
     ),
     [limited, mergeLevel],
+  )
+  const displayedReal = useMemo(
+    () => displayed.filter((e) => !isResumeDivider(e)),
+    [displayed],
+  )
+  const hasRealEntries = useMemo(
+    () => entries.some((e) => !isResumeDivider(e)),
+    [entries],
   )
 
   const tailContentKey = useMemo(() => {
@@ -336,13 +346,14 @@ export const SubtitlePanel: React.FC<Props> = ({
   }, [fitMoreMenu])
 
   const handleExport = (fmt: 'txt' | 'srt' | 'json') => {
-    if (entries.length === 0) {
+    const rawReal = entries.filter((e) => !isResumeDivider(e))
+    if (rawReal.length === 0) {
       toast(t('subtitle.export_empty'), 'info')
       return
     }
     let content = ''
     // Export raw (unmerged) entries for accurate archives.
-    const exportEntries = [...entries].sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0))
+    const exportEntries = [...rawReal].sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0))
     const filename = `medialive_subtitles_${new Date().toISOString().slice(0, 10)}.${fmt}`
     if (fmt === 'json') {
       content = JSON.stringify(exportEntries, null, 2)
@@ -465,6 +476,13 @@ export const SubtitlePanel: React.FC<Props> = ({
   }
 
   const renderRow = useCallback((e: DisplayEntry) => {
+    if (isResumeDivider(e)) {
+      return (
+        <div key={e.key} className="subtitle-resume-divider" role="separator">
+          <span>{t('subtitle.resumed_at', 'Resumed at {time}', { time: e.timestamp })}</span>
+        </div>
+      )
+    }
     const rowMode = e.inputKind === 'typed' ? 'bilingual' : mode
     const color = spkColor(e.speakerId)
     const tag = spkTag(e.speakerId)
@@ -618,7 +636,7 @@ export const SubtitlePanel: React.FC<Props> = ({
           aria-label={t('subtitle.toolbar', 'Subtitle tools')}
         >
           <span className="sp-header-title">{title}</span>
-          {displayed.length > 0 && (
+          {displayedReal.length > 0 && (
             <span
               className="sp-header-count"
               title={
@@ -627,7 +645,7 @@ export const SubtitlePanel: React.FC<Props> = ({
                   : t('subtitle.line_count', 'Lines')
               }
             >
-              {displayed.length}
+              {displayedReal.length}
             </span>
           )}
 
@@ -795,11 +813,11 @@ export const SubtitlePanel: React.FC<Props> = ({
           <button
             type="button"
             className="sp-header-copy"
-            disabled={(isFiltered ? displayed : ready).length === 0}
+            disabled={(isFiltered ? displayedReal : ready).length === 0}
             title={isFiltered
               ? t('subtitle.copy_all_hint', 'Copy all visible subtitles')
               : t('subtitle.copy_session_hint', 'Copy all finalized subtitles in this session')}
-            onClick={() => { void copyBatch(isFiltered ? displayed : ready, !isFiltered) }}
+            onClick={() => { void copyBatch(isFiltered ? displayedReal : ready, !isFiltered) }}
           >
             {t('subtitle.copy_all', '复制全部')}
           </button>
@@ -817,7 +835,7 @@ export const SubtitlePanel: React.FC<Props> = ({
           <button
             type="button"
             className="sp-header-clear"
-            disabled={entries.length === 0}
+            disabled={!hasRealEntries}
             onClick={() => window.dispatchEvent(new CustomEvent('subtitle-clear', { detail: { direction: streamType } }))}
           >
             {t('subtitle.clear')}
@@ -827,7 +845,7 @@ export const SubtitlePanel: React.FC<Props> = ({
       </div>
 
       <div className={`sp-content${summary ? ' sp-content--with-summary' : ''}`}>
-        {entries.length === 0 ? (
+        {!hasRealEntries ? (
           <EmptyState
             className="empty-state"
             compact

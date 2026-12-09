@@ -66,6 +66,9 @@ class HistoryManager:
         row = history_db.get_session_entry(session_id, entry_id)
         return self._entry_from_row(row) if row is not None else None
 
+    def get_session_resume_meta(self, session_id):
+        return history_db.get_session_resume_meta(session_id)
+
     def speaker_counts(self, session_id):
         return history_db.speaker_counts(session_id)
 

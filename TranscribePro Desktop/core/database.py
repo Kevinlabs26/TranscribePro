@@ -360,5 +360,19 @@ class HistoryDB:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def get_session_resume_meta(self, session_id):
+        if not session_id:
+            return None
+        row = get_conn().execute(
+            """SELECT session_id, session_name, scene,
+                      COUNT(*) AS entry_count,
+                      COALESCE(MAX(end_ms), 0) AS max_end_ms
+               FROM history WHERE session_id = ?""",
+            (session_id,),
+        ).fetchone()
+        if row is None or int(row["entry_count"] or 0) <= 0:
+            return None
+        return dict(row)
+
 
 history_db = HistoryDB()

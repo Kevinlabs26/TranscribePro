@@ -16,6 +16,7 @@ from uuid import uuid4
 from core.recorder import AudioRecorder
 from core.history import history_manager
 from core.scenes import get_scene, normalize_scene
+from core.session_resume import resolve_resumed_session
 from core.speaker_diarization import speaker_diarizer
 import time
 from core.stats import stats_manager
@@ -56,7 +57,7 @@ class TypedSpeechRejected(RuntimeError):
 
 
 class AudioTranslationPipeline:
-    def __init__(self, direction: PipelineDirection, source_lang="en", target_lang="zh", device_id=None, output_device=None, process_id=None, transcribe_only=False, *, text_only=False, sentence_ids=None):
+    def __init__(self, direction: PipelineDirection, source_lang="en", target_lang="zh", device_id=None, output_device=None, process_id=None, transcribe_only=False, *, text_only=False, sentence_ids=None, resume_session_id=None):
         self.direction = direction
         self.source_lang = source_lang
         self.target_lang = target_lang
@@ -66,6 +67,9 @@ class AudioTranslationPipeline:
         self.text_only = text_only
         self.output_selection = output_device
         self._sentence_ids = sentence_ids
+        self._requested_resume_session_id = (str(resume_session_id).strip() or None) if resume_session_id else None
+        self._resumed = False
+        self._timeline_offset_ms = 0
         self.playback = AudioPlayback(output_device) if direction == PipelineDirection.SEND and not transcribe_only else None
         
         self.capture = None
@@ -104,8 +108,19 @@ class AudioTranslationPipeline:
 
     def _set_session_identity(self):
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self._session_id = f"{stamp}_{uuid4().hex}"
-        self._session_name = f"{get_scene(self._scene)['label']} {stamp}"
+        resumed = resolve_resumed_session(self._requested_resume_session_id) if self._requested_resume_session_id else None
+        if resumed is not None:
+            sid, sname, scene, offset_ms = resumed
+            self._session_id = sid
+            self._scene = normalize_scene(scene)
+            self._session_name = sname or f"{get_scene(self._scene)['label']} {stamp}"
+            self._timeline_offset_ms = offset_ms
+            self._resumed = True
+        else:
+            self._session_id = f"{stamp}_{uuid4().hex}"
+            self._session_name = f"{get_scene(self._scene)['label']} {stamp}"
+            self._timeline_offset_ms = 0
+            self._resumed = False
         self.failed_translation_ids: set[int] = set()
 
     def start(self):
@@ -586,7 +601,7 @@ class AudioTranslationPipeline:
             asr_started = time.monotonic()
             if typed:
                 source_text, detected_lang = segment.text, self.source_lang
-                start_ms = end_ms = round(max(0, segment.ready_at - self._timeline_start) * 1000)
+                start_ms = end_ms = self._timeline_offset_ms + round(max(0, segment.ready_at - self._timeline_start) * 1000)
                 spk_id, diarization_failed = 2, False
                 asr_ended = asr_started
             else:
@@ -603,8 +618,8 @@ class AudioTranslationPipeline:
                 except Exception:
                     pass
                 logger.info(f"ASR output: {len(source_text)} characters")
-                start_ms = round(segment.start_time * 1000)
-                end_ms = round(segment.end_time * 1000)
+                start_ms = self._timeline_offset_ms + round(segment.start_time * 1000)
+                end_ms = self._timeline_offset_ms + round(segment.end_time * 1000)
                 spk_id, diarization_failed = self._resolve_speaker_id(segment)
             
             self._sentence_id += 1
@@ -742,6 +757,7 @@ class TranslationManager:
         self.receive_pipeline = None
         self.send_pipeline = None
         self._send_lock = asyncio.Lock()
+        self._receive_sentence_ids = count(time.time_ns() // 1_000_000)
         self._send_sentence_ids = count(time.time_ns() // 1_000_000)
         # Session ids of recently stopped pipelines — drained by the
         # post-session automation trigger (core/automation.py). A list, not a
@@ -755,7 +771,7 @@ class TranslationManager:
     def emit(self, event_type, data):
         self._event_sink(event_type, data)
 
-    async def start_receive(self, source_lang="en", target_lang="zh", device_id=None, process_id=None, **kw):
+    async def start_receive(self, source_lang="en", target_lang="zh", device_id=None, process_id=None, resume_session_id=None, **kw):
         await self.stop_receive()
         if _use_gemini_live():
             from core.gemini_live_pipeline import GeminiLivePipeline
@@ -765,6 +781,8 @@ class TranslationManager:
                 target_lang,
                 device_id,
                 process_id=process_id,
+                sentence_ids=self._receive_sentence_ids,
+                resume_session_id=resume_session_id,
             )
         else:
             pipeline = AudioTranslationPipeline(
@@ -773,6 +791,8 @@ class TranslationManager:
                 target_lang,
                 device_id,
                 process_id=process_id,
+                sentence_ids=self._receive_sentence_ids,
+                resume_session_id=resume_session_id,
             )
         try:
             pipeline.start()
@@ -789,7 +809,7 @@ class TranslationManager:
             raise
         self.receive_pipeline = pipeline
 
-    async def start_send(self, source_lang="zh", target_lang="en", device_id=None, output_device=None, transcribe_only=None, **kw):
+    async def start_send(self, source_lang="zh", target_lang="en", device_id=None, output_device=None, transcribe_only=None, resume_session_id=None, **kw):
         async with self._send_lock:
             await self._stop_send()
             await self._start_send_pipeline(
@@ -797,19 +817,22 @@ class TranslationManager:
                 settings.last_send_input_device if device_id is None else device_id,
                 settings.last_send_output_device if output_device is None else output_device,
                 settings.last_send_transcribe_only if transcribe_only is None else transcribe_only,
+                resume_session_id=resume_session_id,
             )
 
-    async def _start_send_pipeline(self, source_lang, target_lang, device_id, output_device, transcribe_only, *, text_only=False):
+    async def _start_send_pipeline(self, source_lang, target_lang, device_id, output_device, transcribe_only, *, text_only=False, resume_session_id=None):
         if _use_gemini_live(transcribe_only=transcribe_only, text_only=text_only):
             from core.gemini_live_pipeline import GeminiLivePipeline
             pipeline = GeminiLivePipeline(
                 PipelineDirection.SEND, source_lang, target_lang, device_id, output_device,
                 sentence_ids=self._send_sentence_ids,
+                resume_session_id=resume_session_id,
             )
         else:
             pipeline = AudioTranslationPipeline(
                 PipelineDirection.SEND, source_lang, target_lang, device_id, output_device,
                 transcribe_only=transcribe_only, text_only=text_only, sentence_ids=self._send_sentence_ids,
+                resume_session_id=resume_session_id,
             )
         try:
             pipeline.start()

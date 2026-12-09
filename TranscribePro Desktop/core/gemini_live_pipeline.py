@@ -36,6 +36,7 @@ from core.gemini_live_protocol import (
 from core.history import history_manager
 from core.recorder import AudioRecorder
 from core.scenes import get_scene, normalize_scene
+from core.session_resume import resolve_resumed_session
 from core.stats import stats_manager
 from core.zh_normalize import normalize_chinese_text
 
@@ -46,7 +47,7 @@ class GeminiLivePipeline:
     """Real-time audio pipeline backed by Google Gemini Live BidiGenerateContent."""
 
     def __init__(self, direction, source_lang="en", target_lang="zh", device_id=None,
-                 output_device=None, process_id=None, *, sentence_ids=None):
+                 output_device=None, process_id=None, *, sentence_ids=None, resume_session_id=None):
         self.direction = direction
         self.source_lang = source_lang
         self.target_lang = target_lang
@@ -56,6 +57,9 @@ class GeminiLivePipeline:
         self.text_only = False
         self.output_selection = output_device
         self._sentence_ids = sentence_ids if sentence_ids is not None else count(1)
+        self._requested_resume_session_id = (str(resume_session_id).strip() or None) if resume_session_id else None
+        self._resumed = False
+        self._timeline_offset_ms = 0
         self.playback = AudioPlayback(output_device) if direction.value == "send" else None
         self._relay = GeminiLivePlaybackRelay(self.playback) if self.playback else None
         self.capture = None
@@ -81,8 +85,19 @@ class GeminiLivePipeline:
 
     def _set_session_identity(self):
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self._session_id = f"{stamp}_{uuid4().hex}"
-        self._session_name = f"{get_scene(self._scene)['label']} {stamp}"
+        resumed = resolve_resumed_session(self._requested_resume_session_id) if self._requested_resume_session_id else None
+        if resumed is not None:
+            sid, sname, scene, offset_ms = resumed
+            self._session_id = sid
+            self._scene = normalize_scene(scene)
+            self._session_name = sname or f"{get_scene(self._scene)['label']} {stamp}"
+            self._timeline_offset_ms = offset_ms
+            self._resumed = True
+        else:
+            self._session_id = f"{stamp}_{uuid4().hex}"
+            self._session_name = f"{get_scene(self._scene)['label']} {stamp}"
+            self._timeline_offset_ms = 0
+            self._resumed = False
 
     @property
     def has_pending_output(self) -> bool:
@@ -213,7 +228,7 @@ class GeminiLivePipeline:
         if turn_id not in self._turn_sentence_ids:
             self._sentence_id += 1
             self._turn_sentence_ids[turn_id] = next(self._sentence_ids)
-            self._turn_start_ms[turn_id] = round(max(0.0, time.monotonic() - self._timeline_start) * 1000)
+            self._turn_start_ms[turn_id] = self._timeline_offset_ms + round(max(0.0, time.monotonic() - self._timeline_start) * 1000)
         return self._turn_sentence_ids[turn_id]
 
     def _handle_transcript(self, turn: dict, is_final: bool):
@@ -221,8 +236,8 @@ class GeminiLivePipeline:
         sid = self._ensure_sentence_id(turn_id)
         source_text = turn.get("original_text") or turn.get("interim_text") or ""
         translated = normalize_chinese_text(turn.get("translated_text") or "", self.target_lang)
-        start_ms = self._turn_start_ms.get(turn_id, 0)
-        end_ms = round(max(0.0, time.monotonic() - self._timeline_start) * 1000)
+        start_ms = self._turn_start_ms.get(turn_id, self._timeline_offset_ms)
+        end_ms = self._timeline_offset_ms + round(max(0.0, time.monotonic() - self._timeline_start) * 1000)
         speaker_id = 2 if self.direction.value == "send" else 1
         if is_final:
             self._turn_sentence_ids.pop(turn_id, None)

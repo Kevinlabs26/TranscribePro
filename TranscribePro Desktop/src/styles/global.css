@@ -1824,6 +1824,17 @@ button, input, select, textarea {
   color: var(--red);
   border: 1px solid rgba(239, 68, 68, 0.15);
 }
+.ctrl-action-group {
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.ctrl-action-btn.is-secondary {
+  background: var(--bg-inset);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+}
+.ctrl-action-btn.is-secondary:hover:not(:disabled) {
+  background: var(--border);
+}
 .ctrl-action-btn.is-stop:hover {
   background: rgba(239, 68, 68, 0.16);
 }
@@ -2127,6 +2138,22 @@ button, input, select, textarea {
 }
 .sp-list {
   outline: none;
+}
+.subtitle-resume-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 12px;
+  font-size: 11px;
+  color: var(--text-muted);
+  user-select: none;
+}
+.subtitle-resume-divider::before,
+.subtitle-resume-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
 }
 
 .sp-header-count {

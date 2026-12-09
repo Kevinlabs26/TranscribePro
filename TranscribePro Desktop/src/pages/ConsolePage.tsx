@@ -22,12 +22,14 @@ import { ActionErrorBanner } from '../components/ActionErrorBanner'
 import { ToastStack, type ToastItem } from '../components/Toast'
 import { OutputVolumeControl } from '../components/OutputVolumeControl'
 import { classifyError, isRecoveredByTranslation } from '../shared/errorMap'
+import { countRealSubtitles, resolveResumeActionMode, type ResumableSession } from '../shared/sessionResume'
 
 interface ConsolePageProps {
   streamType: Direction
   streamStatus: Record<Direction, StatusData>
   sendCommand: (data: Record<string, any>) => void
   subtitleEntries: Record<Direction, SubtitleEntry[]>
+  lastSessions: Record<Direction, ResumableSession | null>
   copyProgress: Record<Direction, SubtitleCopyProgress>
   onCopyProgress: (direction: Direction, scope: number, through: number) => void
   onRetryTranslation: (direction: Direction, part: SubtitleEntry) => Promise<void>
@@ -50,7 +52,7 @@ const TYPED_ERRORS: Record<string, string> = {
 }
 
 export const ConsolePage: React.FC<ConsolePageProps> = ({
-  streamType, streamStatus, sendCommand, subtitleEntries, speechOutput, copyProgress,
+  streamType, streamStatus, sendCommand, subtitleEntries, lastSessions, speechOutput, copyProgress,
   onCopyProgress, onRetryTranslation, subtitleSplitView, onToggleSubtitleSplitView,
 }) => {
   const { t } = useTranslation()
@@ -433,7 +435,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
     return () => window.removeEventListener('transcribepro-ws', listener)
   }, [handleEvent])
 
-  const startStream = async (direction: Direction) => {
+  const startStream = async (direction: Direction, opts?: { resumeSessionId?: string }) => {
     const { source, target, device } = routes[direction]
     if (direction === 'send' && !transcribeOnly) {
       setTtsMuted(false)
@@ -466,6 +468,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       source_lang: source,
       target_lang: target,
       device_id: device,
+      ...(opts?.resumeSessionId ? { resume_session_id: opts.resumeSessionId } : {}),
       ...(direction === 'receive'
         ? { process_id: !macAudio && selectedProcess ? Number(selectedProcess) : undefined }
         : { output_device: macAudio ? 'vb-cable' : selectedOutputDevice, transcribe_only: transcribeOnly }),
@@ -475,16 +478,30 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const streamBusy = (direction: Direction) => pendingStreams[direction] || streamStatus[direction].status === 'Stopping'
     || (!routesReady && !streamStatus[direction].running) || (direction === 'send' && testingOutput)
 
-  const toggle = (direction: Direction) => {
+  const resumeModeFor = (direction: Direction) =>
+    resolveResumeActionMode(lastSessions[direction], countRealSubtitles(subtitleEntries[direction]) > 0)
+
+  const startWithMode = (direction: Direction, resume: boolean) => {
     if (streamBusy(direction)) return
     clearStreamError(direction)
     setPendingFor(direction, true)
+    dismissSessionHub()
+    const resumeSessionId = resume ? lastSessions[direction]?.sessionId : undefined
+    if (!resumeSessionId && direction === 'receive') {
+      window.dispatchEvent(new CustomEvent('subtitle-clear', { detail: { direction } }))
+    }
+    void startStream(direction, { resumeSessionId })
+  }
+
+  const toggle = (direction: Direction) => {
+    if (streamBusy(direction)) return
     if (streamStatus[direction].running) {
+      clearStreamError(direction)
+      setPendingFor(direction, true)
       sendCommand({ command: `stop_${direction}` })
       return
     }
-    if (direction === 'receive') window.dispatchEvent(new CustomEvent('subtitle-clear', { detail: { direction } }))
-    startStream(direction)
+    startWithMode(direction, resumeModeFor(direction) === 'resume_primary')
   }
 
   useEffect(() => {
@@ -643,9 +660,17 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const renderStreamControl = (direction: Direction) => {
     const stream = streamStatus[direction]
     const busy = pendingStreams[direction] || stream.status === 'Stopping'
-    const action = direction === 'receive'
-      ? stream.running ? t('console.receive_stop') : t('console.receive_start')
-      : stream.running ? t('console.send_stop') : t('console.send_start')
+    const dirResumeMode = resumeModeFor(direction)
+    const resumeActionLabel = direction === 'receive'
+      ? t('console.receive_resume', 'Resume listening')
+      : t('console.send_resume', 'Resume speaking')
+    const action = stream.running
+      ? (direction === 'receive' ? t('console.receive_stop') : t('console.send_stop'))
+      : dirResumeMode === 'resume_primary'
+        ? resumeActionLabel
+        : dirResumeMode === 'new_primary'
+          ? t('console.start_new_session', 'New session')
+          : (direction === 'receive' ? t('console.receive_start') : t('console.send_start'))
     const detail = (direction !== streamType && streamErrors[direction]?.message)
       || (direction === 'send' && streamType !== 'send' && cableWarning)
     const statusLabel = busy
@@ -662,6 +687,18 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             onClick={() => toggle(direction)} disabled={streamBusy(direction)} aria-label={action} title={action}>
             {stream.running ? <StopIcon size={12} /> : <PlayIcon size={12} />}
           </button>
+          {!stream.running && !busy && dirResumeMode !== 'fresh' && (
+            <button
+              type="button"
+              className="stb-btn"
+              disabled={streamBusy(direction)}
+              onClick={() => startWithMode(direction, dirResumeMode === 'new_primary')}
+            >
+              {dirResumeMode === 'resume_primary'
+                ? t('console.start_new_session', 'New session')
+                : t('console.resume_previous', 'Resume previous')}
+            </button>
+          )}
           <span className="sp-stream-state" role="status">
             <span className="status-dot" data-state={streamErrors[direction] ? 'error' : busy ? 'busy' : stream.running ? 'active' : 'idle'} />
             {statusLabel}
@@ -814,10 +851,44 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             }}>
             <KeyboardIcon size={16} />
           </button>
-          <button className={`ctrl-action-btn ${running ? 'is-stop' : 'is-start'}`} onClick={() => toggle(streamType)} disabled={streamBusy(streamType)}>
-            {running ? <StopIcon size={14} /> : <PlayIcon size={14} />}
-            {stopping ? localizedStatusText() : running ? streamLabels.stop : streamLabels.start}
-          </button>
+          {(() => {
+            const currentResumeMode = resumeModeFor(streamType)
+            if (running || stopping || currentResumeMode === 'fresh') {
+              return (
+                <button className={`ctrl-action-btn ${running ? 'is-stop' : 'is-start'}`} onClick={() => toggle(streamType)} disabled={streamBusy(streamType)}>
+                  {running ? <StopIcon size={14} /> : <PlayIcon size={14} />}
+                  {stopping ? localizedStatusText() : running ? streamLabels.stop : streamLabels.start}
+                </button>
+              )
+            }
+            const resumePrimary = currentResumeMode === 'resume_primary'
+            const resumePrimaryLabel = streamType === 'receive'
+              ? t('console.receive_resume', 'Resume listening')
+              : t('console.send_resume', 'Resume speaking')
+            const newSessionLabel = t('console.start_new_session', 'New session')
+            const resumeAltLabel = t('console.resume_previous', 'Resume previous')
+            return (
+              <div className="ctrl-action-group">
+                <button
+                  type="button"
+                  className="ctrl-action-btn is-start"
+                  onClick={() => startWithMode(streamType, resumePrimary)}
+                  disabled={streamBusy(streamType)}
+                >
+                  <PlayIcon size={14} />
+                  {resumePrimary ? resumePrimaryLabel : newSessionLabel}
+                </button>
+                <button
+                  type="button"
+                  className="ctrl-action-btn is-secondary"
+                  onClick={() => startWithMode(streamType, !resumePrimary)}
+                  disabled={streamBusy(streamType)}
+                >
+                  {resumePrimary ? newSessionLabel : resumeAltLabel}
+                </button>
+              </div>
+            )
+          })()}
           {streamType === 'send' && !subtitleSplitView && canCancelSpeech && (
             <button type="button" className="ctrl-scene-chip" onClick={cancelSpeech}>
               {t('console.speech_cancel', 'Stop playback now')}

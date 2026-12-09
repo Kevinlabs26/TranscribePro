@@ -1,8 +1,9 @@
 import type { SubtitleEntry } from '../types'
 
 export function finalizedSubtitles(entries: SubtitleEntry[]): SubtitleEntry[] {
-  const pending = entries.findIndex((entry) => !entry.isFinal)
-  return pending === -1 ? entries : entries.slice(0, pending)
+  const realEntries = entries.filter((entry) => entry.entryKind !== 'resume_divider')
+  const pending = realEntries.findIndex((entry) => !entry.isFinal)
+  return pending === -1 ? realEntries : realEntries.slice(0, pending)
 }
 
 export function selectedSubtitleText(list: HTMLElement): string {

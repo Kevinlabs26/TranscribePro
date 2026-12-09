@@ -37,6 +37,8 @@ export interface StatusData {
   text_only?: boolean
   source_lang?: string
   target_lang?: string
+  session_id?: string
+  resumed?: boolean
 }
 
 export interface SpeechOutputData {
@@ -246,6 +248,7 @@ export interface SubtitleEntry {
   historyEntryId?: number
   sessionId?: string
   inputKind?: 'typed'
+  entryKind?: 'resume_divider'
 }
 
 export interface SubtitleCopyProgress {

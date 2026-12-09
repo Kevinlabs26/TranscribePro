@@ -34,6 +34,7 @@ import {
   consumeBufferedSpeechStatus,
   type SpeechStatus,
 } from './shared/speechStatusBuffer'
+import { isResumeDivider, type ResumableSession } from './shared/sessionResume'
 import {
   BookIcon, LogoIcon, RecordIcon, HistoryIcon, SettingsIcon,
   ChartIcon, MicIcon, MinusIcon, MaximizeIcon, CloseIcon, RefreshIcon,
@@ -318,12 +319,18 @@ const AppShell: React.FC = () => {
     receive: { scope: 0, through: 0 },
     send: { scope: 0, through: 0 },
   })
+  const [lastSessions, setLastSessions] = useState<Record<Direction, ResumableSession | null>>({
+    receive: null,
+    send: null,
+  })
+  const resumeDividerSeq = useRef(0)
   const resetLiveSubtitles = useCallback((direction: Direction) => {
     liveSubtitleMaps.current[direction].clear()
     if (direction === 'send') pendingSpeechStatuses.current.clear()
     window.electronAPI?.sendSubtitleUpdate(direction, null)
     setLiveSubtitles((prev) => ({ ...prev, [direction]: [] }))
     setCopyProgress((prev) => ({ ...prev, [direction]: { scope: prev[direction].scope + 1, through: 0 } }))
+    setLastSessions((prev) => (prev[direction] ? { ...prev, [direction]: null } : prev))
   }, [])
   const markSubtitlesCopied = useCallback((direction: Direction, scope: number, through: number) => {
     setCopyProgress((prev) => {
@@ -360,12 +367,47 @@ const AppShell: React.FC = () => {
         setLiveSubtitles(prev => ({ ...prev, send }))
       }
     }
+    if (event.type === 'session_ended') {
+      const { direction, session_id: sessionId, session_name: sessionName, sentence_count: sentenceCount } = event.data
+      if (sessionId && (sentenceCount || 0) > 0) {
+        setLastSessions((prev) => ({
+          ...prev,
+          [direction]: {
+            sessionId,
+            sessionName: sessionName || '',
+            endedAt: Date.now(),
+            sentenceCount,
+          },
+        }))
+      }
+    }
     if (event.type === 'status') {
       const direction = event.data.direction as Direction
       const previousStatus = translationStatus.current[direction]
       if (event.data.status === 'Running' && (!previousStatus.running || previousStatus.status === 'Stopping')) {
         if (direction === 'send') setSpeechOutput(null)
-        if (!previousStatus.text_only) resetLiveSubtitles(direction)
+        if (event.data.resumed) {
+          const map = liveSubtitleMaps.current[direction]
+          const existing = Array.from(map.values())
+          const hasRealEntries = existing.some((entry) => !isResumeDivider(entry))
+          const lastEntry = existing.at(-1)
+          if (hasRealEntries && (!lastEntry || !isResumeDivider(lastEntry))) {
+            const dividerId = --resumeDividerSeq.current
+            map.set(dividerId, {
+              sentenceId: dividerId,
+              sourceText: '',
+              translatedText: '',
+              isFinal: true,
+              speakerId: 0,
+              timestamp: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+              sessionId: event.data.session_id,
+              entryKind: 'resume_divider',
+            })
+            setLiveSubtitles((prev) => ({ ...prev, [direction]: Array.from(map.values()) }))
+          }
+        } else if (!previousStatus.text_only) {
+          resetLiveSubtitles(direction)
+        }
       }
       translationStatus.current = {
         ...translationStatus.current,
@@ -595,6 +637,7 @@ const AppShell: React.FC = () => {
     speechOutput,
     sendCommand,
     subtitleEntries: liveSubtitles,
+    lastSessions,
     copyProgress,
     onCopyProgress: markSubtitlesCopied,
     onRetryTranslation: retrySubtitleTranslation,
