@@ -298,6 +298,7 @@ export const SubtitlePanel: React.FC<Props> = ({
 
   const adjustFs = (delta: number) => {
     const value = Math.min(24, Math.max(10, fontSize + delta))
+    if (value === fontSize) return
     setFontSize(value)
     updateSubtitleSetting({ subtitle_panel_font_size: value })
   }
@@ -729,14 +730,14 @@ export const SubtitlePanel: React.FC<Props> = ({
                 </button>
                 {displayOpen && (
                   <div className="stb-display-pop" role="group" aria-label={t('subtitle.display_menu', 'Display')}>
-                    <label>
+                    <div className="stb-display-field" role="group" aria-label={t('subtitle.font_size')}>
                       {t('subtitle.font_size')}
                       <span className="stb-group">
-                        <button type="button" className="stb-btn" aria-label={`${t('subtitle.font_size')} −`} onClick={() => adjustFs(-1)}>A−</button>
-                        <button type="button" className="stb-btn" aria-label={`${t('subtitle.font_size')} +`} onClick={() => adjustFs(1)}>A+</button>
+                        <button type="button" className="stb-btn" disabled={fontSize <= 10} aria-label={`${t('subtitle.font_size')} −`} onClick={() => adjustFs(-1)}>A−</button>
+                        <button type="button" className="stb-btn" disabled={fontSize >= 24} aria-label={`${t('subtitle.font_size')} +`} onClick={() => adjustFs(1)}>A+</button>
                         <span className="stb-label">{fontSize}</span>
                       </span>
-                    </label>
+                    </div>
                     <label>
                       {t('subtitle.text_color')}
                       <select

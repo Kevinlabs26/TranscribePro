@@ -281,7 +281,8 @@
   flex-direction: column;
   gap: 6px;
 }
-.stb-display-pop label {
+.stb-display-pop label,
+.stb-display-pop .stb-display-field {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -3147,7 +3148,8 @@ button, input, select, textarea {
 .stb-more-menu .stb-display-pop label { min-width: 0; }
 .stb-more-menu .stb-display-pop select { width: 100%; }
 .stb-display-pop select { min-width: 0; max-width: 100%; }
-.stb-display-pop label { font-size: 12px; gap: 6px; }
+.stb-display-pop label,
+.stb-display-pop .stb-display-field { font-size: 12px; gap: 6px; }
 .stb-display-pop { min-width: 210px; padding: 12px; gap: 12px; }
 @media (max-width: 1150px) {
   .provider-panel { grid-template-columns: 180px minmax(0, 1fr); }
