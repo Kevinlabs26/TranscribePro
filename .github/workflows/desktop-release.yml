@@ -1,7 +1,7 @@
 name: Desktop Release
 
-# Tag a release: git tag v1.0.1 && git push origin v1.0.1
-# Builds BYO Windows NSIS and attaches it to the GitHub Release.
+# Tag a release: git tag -a v1.0.55 -m "Release v1.0.55" && git push origin v1.0.55
+# Builds BYO Windows NSIS + Apple Silicon macOS DMG and attaches them to the GitHub Release.
 
 on:
   push:
@@ -17,13 +17,12 @@ on:
 permissions:
   contents: read
 
-defaults:
-  run:
-    working-directory: TranscribePro Desktop
-
 jobs:
   build-windows-byo:
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: TranscribePro Desktop
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -41,6 +40,9 @@ jobs:
 
       - name: Install Node dependencies
         run: npm ci
+
+      - name: Production dependency audit
+        run: npm audit --omit=dev
 
       - name: Typecheck
         run: npm run typecheck
@@ -131,3 +133,121 @@ jobs:
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-macos-arm64:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: TranscribePro Desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: TranscribePro Desktop/package-lock.json
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Production dependency audit
+        run: npm audit --omit=dev
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Frontend unit tests
+        run: npm run test:unit
+
+      - name: Prepare Apple Silicon Python runtime and audio-only FFmpeg
+        run: bash scripts/prepare-mac-arm64.sh
+
+      - name: Build BYO frontend and Electron
+        run: npm run build:byo
+        env:
+          VITE_GITHUB_REPO: ${{ github.repository }}
+
+      - name: Package Apple Silicon DMG
+        run: |
+          npx electron-builder \
+            --config electron-builder.mac.yml \
+            --mac dmg \
+            --arm64 \
+            --publish never \
+            '--config.artifactName=TranscribePro-${version}-mac-${arch}.${ext}'
+
+      - name: Verify packaged runtime, pytest suite, and DMG integrity
+        run: |
+          set -euo pipefail
+          pkg_version="$(node -p "require('./package.json').version")"
+          dmg_name="TranscribePro-${pkg_version}-mac-arm64.dmg"
+          dmg_path="release/mac-arm64/${dmg_name}"
+          python_bin="release/mac-arm64/mac-arm64/TranscribePro.app/Contents/Resources/python/bin/python3"
+          test -x "$python_bin"
+          test -f "$dmg_path"
+          "$python_bin" -I -B -m pytest -q \
+            tests/test_macos_audio_routes.py \
+            tests/test_tts_edge.py \
+            tests/test_tts_google.py \
+            tests/test_tts_openai.py \
+            tests/test_gemini_live.py \
+            tests/test_session_resume.py
+          hdiutil verify "$dmg_path"
+          (cd release/mac-arm64 && shasum -a 256 "$dmg_name" > SHA256SUMS-mac-arm64.txt)
+          ls -lh release/mac-arm64/
+          cat release/mac-arm64/SHA256SUMS-mac-arm64.txt
+
+      - name: Store verified macOS artifacts
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-release
+          path: |
+            TranscribePro Desktop/release/mac-arm64/TranscribePro-*-mac-arm64.dmg
+            TranscribePro Desktop/release/mac-arm64/SHA256SUMS-mac-arm64.txt
+          if-no-files-found: error
+
+  publish-macos-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [publish-release, build-macos-arm64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-release
+          path: mac-release
+
+      - name: Append Mac DMG and SHA256 to GitHub Release
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag format: $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null
+          shopt -s nullglob
+          dmgs=(mac-release/TranscribePro-*-mac-arm64.dmg)
+          if [ "${#dmgs[@]}" -ne 1 ]; then
+            echo "Expected exactly 1 macOS DMG, found ${#dmgs[@]}" >&2
+            exit 1
+          fi
+          test -f mac-release/SHA256SUMS-mac-arm64.txt
+          # Guard against accidentally overwriting Windows release assets.
+          for forbidden in mac-release/*.exe mac-release/*.blockmap mac-release/latest.yml mac-release/SHA256SUMS.txt; do
+            if [ -e "$forbidden" ]; then
+              echo "Refusing to upload forbidden filename: $forbidden" >&2
+              exit 1
+            fi
+          done
+          gh release upload "$GITHUB_REF_NAME" \
+            "${dmgs[0]}" \
+            mac-release/SHA256SUMS-mac-arm64.txt \
+            --clobber \
+            --repo "$GITHUB_REPOSITORY"

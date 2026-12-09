@@ -38,6 +38,8 @@ def _download_with_timeout(url: str, dest: str) -> None:
     with a (connect, read) timeout pair and stream the body in chunks so
     that ``socket.timeout`` is re-raised promptly between reads.
     """
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        raise ValueError(f"Unsupported model download URL scheme: {str(url)[:32]!r}")
     # ``socket`` default timeout is unlimited; we set it locally instead
     # of touching the global default so concurrent unrelated sockets are
     # not affected.

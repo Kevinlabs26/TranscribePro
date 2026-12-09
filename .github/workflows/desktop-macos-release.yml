@@ -9,10 +9,10 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Existing Git release tag to package for macOS arm64 (e.g. v1.0.54)"
+        description: "Existing Git release tag to package for macOS arm64 (e.g. v1.0.55)"
         required: true
         type: string
-        default: "v1.0.54"
+        default: "v1.0.55"
       publish_to_release:
         description: "Append Mac DMG and SHA256 to the existing GitHub Release (keep false for test artifact only)"
         required: false
@@ -33,7 +33,7 @@ jobs:
       run:
         working-directory: TranscribePro Desktop
     env:
-      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.0.54' }}
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.0.55' }}
     steps:
       - name: Validate release tag format
         working-directory: .
@@ -46,7 +46,7 @@ jobs:
       - name: Checkout target release tag
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.0.54' }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.0.55' }}
           persist-credentials: false
 
       - name: Checkout macOS install guide
@@ -74,6 +74,9 @@ jobs:
 
       - name: Install Node dependencies
         run: npm ci
+
+      - name: Production dependency audit
+        run: npm audit --omit=dev
 
       - name: Typecheck
         run: npm run typecheck
@@ -112,7 +115,8 @@ jobs:
             tests/test_tts_edge.py \
             tests/test_tts_google.py \
             tests/test_tts_openai.py \
-            tests/test_gemini_live.py
+            tests/test_gemini_live.py \
+            tests/test_session_resume.py
           hdiutil verify "$dmg_path"
           (cd release/mac-arm64 && shasum -a 256 "$dmg_name" > SHA256SUMS-mac-arm64.txt)
           cp docs/MACOS_PREVIEW.md release/mac-arm64/
@@ -132,7 +136,7 @@ jobs:
       - name: Upload macOS build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: TranscribePro-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.0.54' }}-mac-arm64
+          name: TranscribePro-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'v1.0.55' }}-mac-arm64
           path: |
             TranscribePro Desktop/release/mac-arm64/TranscribePro-*-mac-arm64.dmg
             TranscribePro Desktop/release/mac-arm64/SHA256SUMS-mac-arm64.txt
@@ -159,6 +163,10 @@ jobs:
       - name: Append Mac DMG and SHA256 to existing GitHub Release
         run: |
           set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag format: $RELEASE_TAG" >&2
+            exit 1
+          fi
           # Ensure the target release exists before uploading.
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
           shopt -s nullglob

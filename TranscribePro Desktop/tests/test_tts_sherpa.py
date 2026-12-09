@@ -44,13 +44,16 @@ def test_ensure_archive_downloads_extracts_and_is_idempotent(tmp_path, monkeypat
             calls["n"] += 1
             return self._response.read(n)
 
+    demo_url = "https://example.invalid/releases/vits-demo.tar.bz2"
+
     def counting_urlopen(url, **kw):
-        return CountingResponse(real_urlopen(url, **kw))
+        assert url == demo_url
+        return CountingResponse(real_urlopen(tar_fp.as_uri(), **kw))
 
     monkeypatch.setattr(model_fetch.urllib.request, "urlopen", counting_urlopen)
 
     root = model_fetch.ensure_archive(
-        tar_fp.as_uri(), subdir="tts", min_bytes=10, label="demo pack"
+        demo_url, subdir="tts", min_bytes=10, label="demo pack"
     )
     assert root.name == "vits-demo"
     assert (root / ".complete").is_file()
@@ -59,7 +62,7 @@ def test_ensure_archive_downloads_extracts_and_is_idempotent(tmp_path, monkeypat
 
     # second call must not re-download
     root2 = model_fetch.ensure_archive(
-        tar_fp.as_uri(), subdir="tts", min_bytes=10, label="demo pack"
+        demo_url, subdir="tts", min_bytes=10, label="demo pack"
     )
     assert root2 == root
     assert calls["n"] >= 1
