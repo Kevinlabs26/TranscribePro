@@ -2328,6 +2328,18 @@ button, input, select, textarea {
 [data-theme="light"] .glossary-hit {
   background: rgba(234, 179, 8, 0.28);
 }
+.search-hit {
+  background: rgba(249, 115, 22, 0.42);
+  color: #fff;
+  border-radius: 3px;
+  padding: 0 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+[data-theme="light"] .search-hit {
+  background: rgba(249, 115, 22, 0.30);
+  color: inherit;
+}
 
 /* Side-by-side mode */
 .sr-sbs {

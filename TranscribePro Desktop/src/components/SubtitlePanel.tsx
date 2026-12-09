@@ -34,6 +34,7 @@ import { finalizedSubtitles, selectedSubtitleText } from '../shared/subtitleSele
 import type { ResolvedTheme } from '../shared/theme'
 import { getCurrentResolvedTheme, resolvePanelSubtitleColor } from '../shared/subtitleColor'
 import { isResumeDivider } from '../shared/sessionResume'
+import { highlightSearchMatches } from '../shared/searchHighlight'
 
 const SPEAKER_COLORS = [
   '#4fc3f7', '#ffd54f', '#81c784', '#f06292',
@@ -138,8 +139,17 @@ export const SubtitlePanel: React.FC<Props> = ({
   const morePopupRef = useRef<HTMLDivElement | null>(null)
   const [glossarySource, setGlossarySource] = useState<string[]>([])
   const [glossaryTarget, setGlossaryTarget] = useState<string[]>([])
-  const highlightSource = useMemo(() => createGlossaryHighlighter(glossarySource), [glossarySource])
-  const highlightTarget = useMemo(() => createGlossaryHighlighter(glossaryTarget), [glossaryTarget])
+  const normalizedSearch = useMemo(() => toSimplifiedChinese(search.trim()), [search])
+  const glossaryHighlightSource = useMemo(() => createGlossaryHighlighter(glossarySource), [glossarySource])
+  const glossaryHighlightTarget = useMemo(() => createGlossaryHighlighter(glossaryTarget), [glossaryTarget])
+  const highlightSource = useMemo(
+    () => (text: string) => highlightSearchMatches(glossaryHighlightSource(text), normalizedSearch),
+    [glossaryHighlightSource, normalizedSearch],
+  )
+  const highlightTarget = useMemo(
+    () => (text: string) => highlightSearchMatches(glossaryHighlightTarget(text), normalizedSearch),
+    [glossaryHighlightTarget, normalizedSearch],
+  )
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [selectionMenu, setSelectionMenu] = useState<{ text: string; x: number; y: number } | null>(null)
   const [summary, setSummary] = useState<{ text: string; result?: string; error?: string } | null>(null)
@@ -147,7 +157,7 @@ export const SubtitlePanel: React.FC<Props> = ({
   const bulkCopyBusy = useRef(false)
   const ready = useMemo(() => finalizedSubtitles(entries), [entries])
   const newEntries = useMemo(() => ready.filter(entry => entry.sentenceId > copyProgress.through), [ready, copyProgress.through])
-  const isFiltered = Boolean(search || spkFilter !== FILTER_ALL || limit > 0)
+  const isFiltered = Boolean(normalizedSearch || spkFilter !== FILTER_ALL || limit > 0)
   const title = splitView
     ? streamType === 'receive' ? t('console.tab_receive') : t('console.tab_send')
     : t('subtitle.title')
@@ -205,14 +215,16 @@ export const SubtitlePanel: React.FC<Props> = ({
   }, [])
 
   const filtered = useMemo(() => entries.filter((e) => {
-    if (isResumeDivider(e)) return !search && spkFilter === FILTER_ALL
+    if (isResumeDivider(e)) return !normalizedSearch && spkFilter === FILTER_ALL
     if (spkFilter !== FILTER_ALL && e.speakerId !== spkFilter) return false
-    if (search) {
-      const kw = search.toLowerCase()
-      if (!e.sourceText.toLowerCase().includes(kw) && !e.translatedText.toLowerCase().includes(kw)) return false
+    if (normalizedSearch) {
+      const kw = normalizedSearch.toLowerCase()
+      const src = toSimplifiedChinese(e.sourceText || '').toLowerCase()
+      const tgt = toSimplifiedChinese(e.translatedText || '').toLowerCase()
+      if (!src.includes(kw) && !tgt.includes(kw)) return false
     }
     return true
-  }), [entries, spkFilter, search])
+  }), [entries, spkFilter, normalizedSearch])
 
   const limited = useMemo(
     () => filtered.slice(-(limit || 500)),
