@@ -6,6 +6,11 @@ Open-source Windows app for real-time transcription and translation from your mi
 
 To install on Windows, download the `TranscribePro-Setup-<version>.exe` file from the latest release and run it.
 
+## Virtual audio cables for calls
+
+- **Windows x64.** Extract the VB-CABLE ZIP, run `VBCABLE_Setup_x64.exe` as administrator, install the driver, and restart. Set your call app's output to `CABLE Input` and TranscribePro's receive device to `CABLE Output`. [Official VB-CABLE download](https://vb-audio.com/Cable/)
+- **macOS (Apple Silicon).** Install BlackHole 16ch to hear the other party and 2ch to send translated audio. With Homebrew, run `brew install blackhole-2ch blackhole-16ch`. [Official BlackHole download](https://existential.audio/blackhole/) · [BlackHole on GitHub](https://github.com/ExistentialAudio/BlackHole) · [macOS setup guide](docs/MACOS_INSTALL_GUIDE.md)
+
 ![TranscribePro console showing live French-to-English subtitles](docs/assets/live-subtitles-en.png)
 
 ## Features
