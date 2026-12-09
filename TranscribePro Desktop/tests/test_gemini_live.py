@@ -637,3 +637,24 @@ def test_test_output_endpoint_uses_builtin_chime_in_gemini_live_mode(monkeypatch
     assert response.json() == {"status": "ok"}
     assert played_rates == [GEMINI_LIVE_OUTPUT_RATE]
     assert sum(len(block) for block in played_samples) > 10000
+
+
+def test_gemini_live_malagasy_setup_and_language_mapping():
+    from core.mt_engine_base import get_language_display_name
+    from core.zh_normalize import language_display_name, recognized_language
+
+    to_malagasy = build_setup_message("gemini-4-live-translate", "zh", "mg")["setup"]
+    assert to_malagasy["generationConfig"]["translationConfig"]["targetLanguageCode"] == "mg"
+    instruction_mg = to_malagasy["systemInstruction"]["parts"][0]["text"]
+    assert "into mg." in instruction_mg
+    assert "Ny dikanteny ihany no avoahy." in instruction_mg
+
+    from_malagasy = build_setup_message("gemini-4-live-translate", "mg-MG", "zh")["setup"]
+    assert from_malagasy["inputAudioTranscription"] == {}
+    instruction_zh = from_malagasy["systemInstruction"]["parts"][0]["text"]
+    assert "from mg into zh-Hans" in instruction_zh
+
+    assert recognized_language("mg") == "mg"
+    assert recognized_language("Malagasy") == "mg"
+    assert language_display_name("mg") == "Malagasy"
+    assert get_language_display_name("mg") == "Malagasy"

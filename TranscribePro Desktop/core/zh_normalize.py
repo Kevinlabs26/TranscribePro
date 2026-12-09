@@ -90,6 +90,7 @@ _LANGUAGE_NAMES = {
     "ar": "Arabic", "hi": "Hindi", "id": "Indonesian", "ms": "Malay",
     "tr": "Turkish", "nl": "Dutch", "pl": "Polish", "sv": "Swedish",
     "da": "Danish", "fi": "Finnish", "no": "Norwegian", "cs": "Czech",
+    "mg": "Malagasy",
 }
 _LANGUAGE_CODES = {name.casefold(): code for code, name in _LANGUAGE_NAMES.items()}
 

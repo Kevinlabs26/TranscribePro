@@ -65,6 +65,9 @@ EDGE_DEFAULT_VOICES = {
     "cs": "cs-CZ-VlastaNeural",
 }
 
+# Console languages without a Microsoft Edge neural voice (use Gemini Live or OpenAI TTS).
+EDGE_UNSUPPORTED_LANGUAGES = frozenset({"mg"})
+
 
 def _ensure_sherpa_tts_bundle() -> Path:
     from core.model_fetch import ensure_archive
@@ -227,8 +230,13 @@ class TTSManager:
             raise TTSUnavailable("Edge TTS is not installed. Run: pip install edge-tts") from e
 
         if not voice:
-            voice = settings.tts_voice_edge or EDGE_DEFAULT_VOICES["zh"]
             lang = (language or "").replace("_", "-").lower().split("-")[0]
+            if lang in EDGE_UNSUPPORTED_LANGUAGES:
+                raise TTSUnavailable(
+                    f"Edge TTS does not provide a voice for language '{lang}'. "
+                    "Use Gemini Live (gemini-4-live-translate) or OpenAI TTS for spoken output."
+                )
+            voice = settings.tts_voice_edge or EDGE_DEFAULT_VOICES["zh"]
             default = EDGE_DEFAULT_VOICES.get(lang)
             if default and voice.split("-")[0].lower() != default.split("-")[0].lower():
                 voice = default
@@ -248,6 +256,8 @@ class TTSManager:
             return data, "audio/mpeg"
         except asyncio.TimeoutError as e:
             raise TTSUnavailable(f"Edge TTS synthesis timed out after {self.EDGE_TTS_TIMEOUT_S}s") from e
+        except TTSUnavailable:
+            raise
         except Exception as e:
             raise TTSUnavailable(f"Edge TTS synthesis failed: {e}") from e
         finally:

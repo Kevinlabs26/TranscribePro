@@ -8,7 +8,7 @@ import edge_tts
 import pytest
 
 from config import settings
-from core.tts_engine import EDGE_DEFAULT_VOICES, EDGE_SAMPLE_RATE, TTSManager, TTSUnavailable
+from core.tts_engine import EDGE_DEFAULT_VOICES, EDGE_SAMPLE_RATE, EDGE_UNSUPPORTED_LANGUAGES, TTSManager, TTSUnavailable
 
 
 @pytest.fixture
@@ -109,7 +109,16 @@ def test_preview_endpoint_returns_playable_mime_and_forwards_language(edge, monk
 def test_edge_defaults_cover_every_console_target_language():
     source = (Path(__file__).resolve().parents[1] / "src/shared/languages.ts").read_text(encoding="utf-8")
     codes = re.findall(r"'([a-z]+)'", source.split('] as const')[0])
-    assert set(codes) - {"auto"} <= EDGE_DEFAULT_VOICES.keys()
+    assert set(codes) - {"auto"} - EDGE_UNSUPPORTED_LANGUAGES <= EDGE_DEFAULT_VOICES.keys()
+
+
+def test_edge_rejects_malagasy_with_clear_error(edge):
+    manager = TTSManager()
+    with pytest.raises(TTSUnavailable, match=r"Gemini Live"):
+        asyncio.run(manager._synthesize_edge("Manao ahoana", language="mg"))
+    with pytest.raises(TTSUnavailable):
+        asyncio.run(manager.synthesize("Manao ahoana", language="mg", engine="edge"))
+    assert edge == []
 
 
 @pytest.mark.parametrize("failure", ["empty", "network", "timeout"])
