@@ -1085,6 +1085,8 @@
   "subtitle.copy_selection": "選択範囲をコピー",
   "subtitle.summarize_selection": "選択範囲を要約",
   "subtitle.copy_summary": "要約をコピー",
+  "subtitle.edit_summary": "編集",
+  "subtitle.done_editing": "完了",
   "subtitle.audio_played": "選択した出力デバイスで再生済み",
   "subtitle.translating": "翻訳中",
   "subtitle.translation_failed": "翻訳に失敗しました",

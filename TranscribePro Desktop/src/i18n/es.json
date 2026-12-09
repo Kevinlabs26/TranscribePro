@@ -1085,6 +1085,8 @@
   "subtitle.copy_selection": "Copiar selección",
   "subtitle.summarize_selection": "Resumir selección",
   "subtitle.copy_summary": "Copiar resumen",
+  "subtitle.edit_summary": "Editar",
+  "subtitle.done_editing": "Listo",
   "subtitle.audio_played": "Reproducido en el dispositivo de salida seleccionado",
   "subtitle.translating": "Traduciendo",
   "subtitle.translation_failed": "Error de traducción",

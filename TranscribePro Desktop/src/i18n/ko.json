@@ -1085,6 +1085,8 @@
   "subtitle.copy_selection": "선택 내용 복사",
   "subtitle.summarize_selection": "선택 내용 요약",
   "subtitle.copy_summary": "요약 복사",
+  "subtitle.edit_summary": "편집",
+  "subtitle.done_editing": "완료",
   "subtitle.audio_played": "선택한 출력 장치에서 재생 완료",
   "subtitle.translating": "번역 중",
   "subtitle.translation_failed": "번역 실패",

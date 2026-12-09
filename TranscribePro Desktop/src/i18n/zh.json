@@ -1026,6 +1026,8 @@
   "subtitle.copy_selection": "复制选中内容",
   "subtitle.summarize_selection": "总结选中内容",
   "subtitle.copy_summary": "复制摘要",
+  "subtitle.edit_summary": "编辑",
+  "subtitle.done_editing": "完成",
   "subtitle.audio_played": "已从所选设备播出",
   "subtitle.translating": "翻译中",
   "subtitle.translation_failed": "翻译失败",

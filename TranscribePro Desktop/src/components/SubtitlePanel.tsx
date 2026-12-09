@@ -153,6 +153,7 @@ export const SubtitlePanel: React.FC<Props> = ({
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [selectionMenu, setSelectionMenu] = useState<{ text: string; x: number; y: number } | null>(null)
   const [summary, setSummary] = useState<{ text: string; result?: string; error?: string } | null>(null)
+  const [editingSummary, setEditingSummary] = useState(false)
   const [summarizing, setSummarizing] = useState(false)
   const bulkCopyBusy = useRef(false)
   const ready = useMemo(() => finalizedSubtitles(entries), [entries])
@@ -165,6 +166,7 @@ export const SubtitlePanel: React.FC<Props> = ({
   useEffect(() => {
     setSelectionMenu(null)
     setSummary(null)
+    setEditingSummary(false)
   }, [streamType, copyProgress.scope])
 
   useEffect(() => {
@@ -474,6 +476,7 @@ export const SubtitlePanel: React.FC<Props> = ({
   const summarizeSelection = async (text: string) => {
     if (summarizing) return
     setSelectionMenu(null)
+    setEditingSummary(false)
     setSummarizing(true)
     const pending = { text }
     setSummary(pending)
@@ -907,19 +910,57 @@ export const SubtitlePanel: React.FC<Props> = ({
           <aside className="sp-selection-summary" aria-label={t('subtitle.summarize_selection', 'Summarize selection')}>
             <header>
               <strong>{t('subtitle.summarize_selection', 'Summarize selection')}</strong>
-              <button type="button" className="stb-btn" aria-label={t('common.close', 'Close')} onClick={() => setSummary(null)}>×</button>
+              <button
+                type="button"
+                className="stb-btn"
+                aria-label={t('common.close', 'Close')}
+                onClick={() => {
+                  setSummary(null)
+                  setEditingSummary(false)
+                }}
+              >
+                ×
+              </button>
             </header>
             <div className="sp-selection-summary-body" aria-live="polite">
               {summary.error
                 ? <p role="alert">{summary.error}</p>
-                : summary.result
-                  ? <SubtitleSummaryMarkdown text={summary.result} />
+                : summary.result !== undefined
+                  ? editingSummary
+                    ? (
+                      <textarea
+                        className="sp-selection-summary-editor"
+                        aria-label={t('subtitle.edit_summary', 'Edit')}
+                        value={summary.result}
+                        onChange={(event) => {
+                          const nextValue = event.target.value
+                          setSummary((current) => (current ? { ...current, result: nextValue } : current))
+                        }}
+                      />
+                    )
+                    : <SubtitleSummaryMarkdown text={summary.result} />
                   : <p>{t('history.generating', 'Generating…')}</p>}
             </div>
-            {summary.result && (
-              <button type="button" className="stb-btn" onClick={() => { void copyText(summary.result ?? '') }}>
-                {t('subtitle.copy_summary', 'Copy summary')}
-              </button>
+            {summary.result !== undefined && (
+              <div className="sp-selection-summary-actions">
+                <button
+                  type="button"
+                  className="stb-btn"
+                  disabled={!summary.result.trim()}
+                  onClick={() => { void copyText(summary.result ?? '') }}
+                >
+                  {t('subtitle.copy_summary', 'Copy summary')}
+                </button>
+                <button
+                  type="button"
+                  className="stb-btn"
+                  onClick={() => setEditingSummary((editing) => !editing)}
+                >
+                  {editingSummary
+                    ? t('subtitle.done_editing', 'Done')
+                    : t('subtitle.edit_summary', 'Edit')}
+                </button>
+              </div>
             )}
             {summary.error && (
               <button type="button" className="stb-btn" onClick={() => { void summarizeSelection(summary.text) }}>

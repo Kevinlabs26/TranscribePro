@@ -2045,10 +2045,39 @@ button, input, select, textarea {
   gap: 8px;
 }
 .sp-selection-summary-body {
+  width: 100%;
+  flex: 1;
   min-height: 0;
   overflow: auto;
   overflow-wrap: anywhere;
   line-height: 1.55;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+.sp-selection-summary-editor {
+  width: 100%;
+  height: 100%;
+  min-height: 180px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-inset);
+  color: var(--text-main);
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.sp-selection-summary-editor:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-glow);
+}
+.sp-selection-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .sp-selection-summary-body :is(p, h4, ul, ol) { margin: 0 0 8px; }
 .sp-selection-summary-body :is(ul, ol) { padding-inline-start: 1.4em; }
