@@ -1,25 +1,24 @@
 import React from 'react'
 
 interface GlossaryBatchBarProps {
-  totalCount: number
   selectedCount: number
   allFilteredSelected: boolean
   onToggleSelectAll: () => void
   onBatchDelete: () => void
-  onClearAll: () => void
+  onClearSelection: () => void
   t: (key: string, fallback?: string, vars?: Record<string, string | number>) => string
 }
 
 export const GlossaryBatchBar: React.FC<GlossaryBatchBarProps> = ({
-  totalCount,
   selectedCount,
   allFilteredSelected,
   onToggleSelectAll,
   onBatchDelete,
-  onClearAll,
+  onClearSelection,
   t,
 }) => {
-  if (totalCount === 0) return null
+  // Show the selection bar only while rows are selected to keep the list uncluttered at rest.
+  if (selectedCount === 0) return null
 
   return (
     <div
@@ -39,31 +38,24 @@ export const GlossaryBatchBar: React.FC<GlossaryBatchBarProps> = ({
         <input type="checkbox" checked={allFilteredSelected} onChange={onToggleSelectAll} />
         <span>{t('glossary.select_all', 'Select all')}</span>
       </label>
-      {selectedCount > 0 && (
-        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          {t('glossary.selected_count', '{n} selected', { n: selectedCount })}
-        </span>
-      )}
+      <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+        {t('glossary.selected_count', '{n} selected', { n: selectedCount })}
+      </span>
       <button
         type="button"
         className="hp-btn hp-btn--exp"
-        disabled={selectedCount === 0}
         onClick={onBatchDelete}
-        style={{
-          color: selectedCount > 0 ? '#ef4444' : 'var(--text-muted)',
-          borderColor: selectedCount > 0 ? 'rgba(239,68,68,0.4)' : undefined,
-          cursor: selectedCount > 0 ? 'pointer' : 'not-allowed',
-        }}
+        style={{ color: '#ef4444', borderColor: 'rgba(239,68,68,0.4)' }}
       >
         {t('glossary.delete_selected', 'Delete selected ({n})', { n: selectedCount })}
       </button>
       <button
         type="button"
         className="hp-btn hp-btn--exp"
-        onClick={onClearAll}
-        style={{ marginLeft: 'auto', color: '#ef4444', borderColor: 'rgba(239,68,68,0.4)' }}
+        onClick={onClearSelection}
+        style={{ marginLeft: 'auto' }}
       >
-        {t('glossary.clear_all', 'Clear all')}
+        {t('glossary.clear_selection', 'Cancel selection')}
       </button>
     </div>
   )

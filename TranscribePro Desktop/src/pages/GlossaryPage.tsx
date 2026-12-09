@@ -8,6 +8,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { api } from '../api/client'
 import { SearchEmptyIcon, SearchIcon, CloseIcon, BookEmptyIcon } from '../components/Icons'
 import { GlossaryBatchBar } from '../components/GlossaryBatchBar'
+import { GlossaryMoreMenu } from '../components/GlossaryMoreMenu'
 import { GlossaryTermRow, type GlossaryTerm } from '../components/GlossaryTermRow'
 import { EmptyState } from '../components/EmptyState'
 import { useTranslation } from '../i18n'
@@ -327,51 +328,26 @@ export const GlossaryPage: React.FC = () => {
               </button>
             )}
           </div>
-          <div className="hp-actions" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <select
-              className="stb-select"
-              value={importMode}
-              onChange={(e) => setImportMode(e.target.value as 'skip' | 'merge' | 'replace')}
-              title={t('glossary.import_mode_hint', 'How to handle existing terms on import')}
+          <div className="hp-actions" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <GlossaryMoreMenu
+              termCount={terms.length}
+              importMode={importMode}
+              importBidirectional={importBidirectional}
+              allBidirectional={allBidirectional}
+              onChangeImportMode={setImportMode}
+              onChangeImportBidirectional={setImportBidirectional}
+              onImportFile={handleImport}
+              onExport={(fmt) => void handleExport(fmt)}
+              onSetAllBidirectional={(enabled) => void handleSetAllBidirectional(enabled)}
+              onClearAll={() => void handleClearAll()}
+              t={t}
+            />
+            <button
+              className={showAdd ? 'hp-btn hp-btn--exp' : 's-btn s-btn--primary'}
+              type="button"
+              onClick={() => setShowAdd(!showAdd)}
               style={{ height: 28 }}
             >
-              <option value="merge">{t('glossary.import_mode_merge', 'Import: update existing')}</option>
-              <option value="skip">{t('glossary.import_mode_skip', 'Import: skip duplicates')}</option>
-              <option value="replace">{t('glossary.import_mode_replace', 'Import: replace all')}</option>
-            </select>
-            <label
-              title={t('glossary.import_bidirectional_hint', 'Enable bidirectional translation when imported entries do not specify a direction')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer' }}
-            >
-              <input
-                type="checkbox"
-                checked={importBidirectional}
-                onChange={(e) => setImportBidirectional(e.target.checked)}
-              />
-              <span>{t('glossary.import_bidirectional', 'Import bidirectional')}</span>
-            </label>
-            <label className="hp-btn hp-btn--exp" style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', margin: 0 }}>
-              {t('glossary.import', 'Import')}
-              <input type="file" accept=".csv,.txt,.tsv,.json" onChange={handleImport} style={{ display: 'none' }} />
-            </label>
-            {terms.length > 0 && (
-              <button
-                className="hp-btn hp-btn--exp"
-                type="button"
-                onClick={() => void handleSetAllBidirectional(!allBidirectional)}
-              >
-                {allBidirectional
-                  ? t('glossary.set_all_one_way', 'Set all one-way')
-                  : t('glossary.set_all_bidirectional', 'Set all bidirectional')}
-              </button>
-            )}
-            <button className="hp-btn hp-btn--exp" type="button" onClick={() => void handleExport('csv')}>
-              {t('glossary.export_csv', 'Export CSV')}
-            </button>
-            <button className="hp-btn hp-btn--exp" type="button" onClick={() => void handleExport('json')}>
-              {t('glossary.export_json', 'Export JSON')}
-            </button>
-            <button className="hp-btn hp-btn--exp" type="button" onClick={() => setShowAdd(!showAdd)}>
               {showAdd ? t('glossary.cancel') : t('glossary.add')}
             </button>
           </div>
@@ -437,12 +413,11 @@ export const GlossaryPage: React.FC = () => {
       )}
 
       <GlossaryBatchBar
-        totalCount={terms.length}
         selectedCount={selectedIndices.size}
         allFilteredSelected={allFilteredSelected}
         onToggleSelectAll={handleToggleSelectAll}
         onBatchDelete={() => void handleBatchDelete()}
-        onClearAll={() => void handleClearAll()}
+        onClearSelection={() => setSelectedIndices(new Set())}
         t={t}
       />
 
