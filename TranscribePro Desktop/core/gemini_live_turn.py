@@ -101,6 +101,13 @@ class GeminiLiveTurnAssembler:
         self._active_turn: dict | None = None
         self._voiced_tail_frames = 0
         self._finalize_handle: asyncio.TimerHandle | None = None
+        self._pending_typed_inputs: list[str] = []
+
+    def queue_typed_input(self, text: str) -> None:
+        """Remember typed source text so the next output turn preserves source_text."""
+        clean_text = str(text or "").strip()
+        if clean_text:
+            self._pending_typed_inputs.append(clean_text)
 
     def process_server_content(self, content: dict) -> None:
         """Process one Gemini serverContent payload and emit transcript/audio callbacks."""
@@ -167,11 +174,13 @@ class GeminiLiveTurnAssembler:
 
     def ensure_turn(self) -> dict:
         if self._active_turn is None:
+            typed_source = self._pending_typed_inputs.pop(0) if self._pending_typed_inputs else ""
             self._active_turn = {
                 "turn_id": uuid.uuid4().hex,
-                "original_text": "",
+                "original_text": typed_source,
                 "interim_text": "",
                 "translated_text": "",
+                "input_kind": "typed" if typed_source else None,
             }
         return self._active_turn
 

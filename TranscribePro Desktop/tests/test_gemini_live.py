@@ -535,13 +535,15 @@ async def test_gemini_live_pipeline_queue_typed_speech_sends_client_content(monk
     monkeypatch.setattr(settings, "auto_record", False)
     monkeypatch.setattr(settings, "tts_mute", False)
     monkeypatch.setattr(settings, "tts_volume", 100)
+    monkeypatch.setattr(settings, "gemini_live_model", "gemini-4-live-translate")
     monkeypatch.setattr(settings, "gemini_live_voice", "Kore")
     monkeypatch.setattr(settings, "gemini_live_provider_profile", "g1")
     monkeypatch.setattr(settings, "provider_profiles", [{
         "id": "g1", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "api_key": "AIza-typed",
     }])
 
-    sent_texts = []
+    sent_records = []
+    captured_models = []
     captured_voices = []
 
     class FakeCapture:
@@ -575,20 +577,23 @@ async def test_gemini_live_pipeline_queue_typed_speech_sends_client_content(monk
             pass
 
     class FakeLiveClient:
-        def __init__(self, *, voice_name="", **_kwargs):
+        def __init__(self, *, model="", voice_name="", **_kwargs):
+            self.model = model
+            self.closed = False
+            captured_models.append(model)
             captured_voices.append(voice_name)
 
         async def start(self):
             pass
 
         async def send_text(self, text: str):
-            sent_texts.append(text)
+            sent_records.append((self.model, text))
 
         async def send_audio_stream_end(self):
             pass
 
         async def close(self):
-            pass
+            self.closed = True
 
     monkeypatch.setattr(pipeline_module, "MicrophoneCapture", FakeCapture)
     monkeypatch.setattr(pipeline_module, "AudioPlayback", FakePlayback)
@@ -596,12 +601,46 @@ async def test_gemini_live_pipeline_queue_typed_speech_sends_client_content(monk
 
     pipe = pipeline_module.GeminiLivePipeline(PipelineDirection.SEND, "zh", "fr", "mic:1", "dev-out")
     pipe.start()
+    assert captured_models == ["gemini-4-live-translate"]
+
     pipe.queue_typed_speech("  请慢一点说  ")
     await asyncio.sleep(0.05)
 
-    assert captured_voices == ["Kore"]
-    assert sent_texts == ["请慢一点说"]
+    assert captured_models == ["gemini-4-live-translate", "gemini-4-live"]
+    assert captured_voices == ["Kore", "Kore"]
+    assert sent_records == [("gemini-4-live", "请慢一点说")]
     await pipe.stop()
+
+    # When main session already runs gemini-4-live, typed speech reuses that single client.
+    sent_records.clear()
+    captured_models.clear()
+    monkeypatch.setattr(settings, "gemini_live_model", "gemini-4-live")
+    single_pipe = pipeline_module.GeminiLivePipeline(PipelineDirection.SEND, "zh", "fr", "mic:1", "dev-out")
+    single_pipe.start()
+    single_pipe.queue_typed_speech("继续说")
+    await asyncio.sleep(0.05)
+    assert captured_models == ["gemini-4-live"]
+    assert sent_records == [("gemini-4-live", "继续说")]
+    await single_pipe.stop()
+
+
+@pytest.mark.asyncio
+async def test_gemini_live_turn_assembler_preserves_typed_source_text():
+    emitted = []
+    assembler = turn_module.GeminiLiveTurnAssembler(
+        on_transcript=lambda turn, is_final: emitted.append((dict(turn), is_final)),
+    )
+    assembler.queue_typed_input("请慢一点说")
+    assembler.process_server_content({
+        "outputTranscription": {"text": "Parlez plus lentement.", "finished": True},
+        "turnComplete": True,
+    })
+
+    assert len(emitted) == 2
+    assert emitted[-1][1] is True
+    assert emitted[-1][0]["original_text"] == "请慢一点说"
+    assert emitted[-1][0]["translated_text"] == "Parlez plus lentement."
+    assert emitted[-1][0]["input_kind"] == "typed"
 
 
 def test_test_output_endpoint_uses_builtin_chime_in_gemini_live_mode(monkeypatch):
@@ -644,12 +683,15 @@ def test_gemini_live_malagasy_setup_and_language_mapping():
     from core.zh_normalize import language_display_name, recognized_language
 
     to_malagasy = build_setup_message("gemini-4-live-translate", "zh", "mg")["setup"]
-    assert to_malagasy["generationConfig"]["translationConfig"]["targetLanguageCode"] == "mg"
+    assert to_malagasy["model"] == "models/gemini-4-live"
+    assert "translationConfig" not in to_malagasy["generationConfig"]
     instruction_mg = to_malagasy["systemInstruction"]["parts"][0]["text"]
     assert "into mg." in instruction_mg
     assert "Ny dikanteny ihany no avoahy." in instruction_mg
 
     from_malagasy = build_setup_message("gemini-4-live-translate", "mg-MG", "zh")["setup"]
+    assert from_malagasy["model"] == "models/gemini-4-live"
+    assert "translationConfig" not in from_malagasy["generationConfig"]
     assert from_malagasy["inputAudioTranscription"] == {}
     instruction_zh = from_malagasy["systemInstruction"]["parts"][0]["text"]
     assert "from mg into zh-Hans" in instruction_zh

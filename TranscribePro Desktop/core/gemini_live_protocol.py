@@ -13,6 +13,22 @@ GEMINI_LIVE_INPUT_RATE = 16000
 GEMINI_LIVE_OUTPUT_RATE = 24000
 GEMINI_LIVE_MODELS = ("gemini-4-live-translate", "gemini-4-live")
 GEMINI_LIVE_VOICES = ("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
+GEMINI_LIVE_TRANSLATE_UNSUPPORTED_LANGS = frozenset({"mg"})
+
+
+def resolve_effective_live_model(model: str, source_lang: str, target_lang: str) -> str:
+    """Resolve the Live model, falling back when translationConfig lacks a language."""
+    selected = model if model in GEMINI_LIVE_MODELS else GEMINI_LIVE_MODELS[0]
+    if selected != "gemini-4-live-translate":
+        return selected
+    normalized_source = normalize_gemini_lang_code(source_lang).lower()
+    normalized_target = normalize_gemini_lang_code(target_lang).lower()
+    if (
+        normalized_source in GEMINI_LIVE_TRANSLATE_UNSUPPORTED_LANGS
+        or normalized_target in GEMINI_LIVE_TRANSLATE_UNSUPPORTED_LANGS
+    ):
+        return "gemini-4-live"
+    return selected
 
 _ASR_LOCALE_MAP = {
     "zh-Hans": "cmn-Hans-CN",
@@ -126,7 +142,7 @@ def build_setup_message(
     voice_name: str = "",
 ) -> dict:
     """Build the initial BidiGenerateContent setup payload."""
-    selected_model = model if model in GEMINI_LIVE_MODELS else GEMINI_LIVE_MODELS[0]
+    selected_model = resolve_effective_live_model(model, source_lang, target_lang)
     generation_config: dict = {"responseModalities": ["AUDIO"]}
     instruction = build_interpreter_instruction(source_lang, target_lang, glossary_prompt)
     if selected_model == "gemini-4-live":

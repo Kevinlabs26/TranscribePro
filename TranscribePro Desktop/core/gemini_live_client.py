@@ -249,6 +249,7 @@ class GeminiLiveClient:
         if not self.is_ready:
             raise GeminiLiveError("network", "Gemini Live session is not ready to send text.")
         try:
+            self._turns.queue_typed_input(clean_text)
             await self._socket.send(json.dumps(build_text_input_message(clean_text)))
         except Exception as exc:
             raise GeminiLiveError("network", f"Failed to send text over Gemini Live: {exc}") from exc

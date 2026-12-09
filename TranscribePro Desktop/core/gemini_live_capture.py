@@ -2,6 +2,8 @@
 
 import asyncio
 from contextlib import suppress
+from datetime import datetime
+from uuid import uuid4
 
 import numpy as np
 
@@ -10,6 +12,8 @@ from core.audio_capture import MAC_AUDIO, MAC_RECEIVE_DEVICE
 from core.diagnostics import redact_text
 from core.gemini_live_protocol import GEMINI_LIVE_INPUT_RATE
 from core.glossary import glossary_manager
+from core.scenes import get_scene, normalize_scene
+from core.session_resume import resolve_resumed_session
 
 
 def build_gemini_glossary_prompt(source_lang: str, target_lang: str) -> str:
@@ -118,11 +122,12 @@ def emit_translation_event(
     speaker_id: int,
     start_ms: int,
     end_ms: int,
+    input_kind: str | None = None,
 ) -> None:
     """Emit a live subtitle translation event to connected frontend clients."""
     from core.pipeline import translation_manager
 
-    translation_manager.emit("translation", {
+    payload = {
         "direction": direction_value,
         "sentence_id": sentence_id,
         "source_text": source_text,
@@ -131,4 +136,100 @@ def emit_translation_event(
         "speaker_id": speaker_id,
         "start_ms": start_ms,
         "end_ms": end_ms,
+    }
+    if input_kind:
+        payload["input_kind"] = input_kind
+    translation_manager.emit("translation", payload)
+
+
+def build_gemini_live_client(
+    *,
+    client_cls,
+    api_key: str,
+    model: str,
+    source_lang: str,
+    target_lang: str,
+    voice_name: str,
+    on_transcript,
+    on_audio,
+    on_interrupted,
+    on_turn_closed,
+    on_error,
+):
+    """Instantiate a GeminiLiveClient with shared glossary and callback bindings."""
+    return client_cls(
+        api_key=api_key,
+        model=model,
+        source_lang=source_lang,
+        target_lang=target_lang,
+        glossary_prompt=build_gemini_glossary_prompt(source_lang, target_lang),
+        voice_name=voice_name,
+        on_transcript=on_transcript,
+        on_audio=on_audio,
+        on_interrupted=on_interrupted,
+        on_turn_closed=on_turn_closed,
+        on_error=on_error,
+    )
+
+
+async def close_gemini_live_client(client, *, send_audio_end: bool = False) -> None:
+    """Safely close a GeminiLiveClient instance during stop or recovery."""
+    if client is None:
+        return
+    if send_audio_end:
+        with suppress(Exception):
+            await client.send_audio_stream_end()
+    with suppress(Exception):
+        await client.close()
+
+
+def resolve_gemini_session_identity(requested_resume_id: str | None, active_scene: str):
+    """Build or resume Gemini Live session identity and timeline offset."""
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    resumed = resolve_resumed_session(requested_resume_id) if requested_resume_id else None
+    if resumed is not None:
+        sid, sname, scene, offset_ms = resumed
+        normalized_scene = normalize_scene(scene)
+        return sid, sname or f"{get_scene(normalized_scene)['label']} {stamp}", normalized_scene, offset_ms, True
+    normalized_scene = normalize_scene(active_scene)
+    return f"{stamp}_{uuid4().hex}", f"{get_scene(normalized_scene)['label']} {stamp}", normalized_scene, 0, False
+
+
+def emit_gemini_session_ended(direction_value: str, session_id: str, session_name: str, scene: str, sentence_count: int) -> None:
+    """Emit the final session_ended lifecycle event."""
+    from core.pipeline import translation_manager
+
+    translation_manager.emit("session_ended", {
+        "direction": direction_value, "session_id": session_id,
+        "session_name": session_name, "scene": scene,
+        "sentence_count": sentence_count, "dropped_segments": 0,
     })
+
+
+class TypedGeminiSpeechSender:
+    """Routes typed speech through either gemini-4-live or a dedicated companion client."""
+
+    def __init__(self, build_client_fn):
+        self._build_client = build_client_fn
+        self._typed_client = None
+
+    async def send(self, text: str, effective_model: str, main_client) -> None:
+        # gemini-4-live-translate rejects/ignores clientContent text turns, so use gemini-4-live.
+        if effective_model == "gemini-4-live":
+            if main_client is not None:
+                await main_client.send_text(text)
+            return
+        if self._typed_client is None:
+            client = self._build_client("gemini-4-live")
+            await client.start()
+            self._typed_client = client
+        try:
+            await self._typed_client.send_text(text)
+        except Exception:
+            await close_gemini_live_client(self._typed_client)
+            self._typed_client = None
+            raise
+
+    async def close(self) -> None:
+        await close_gemini_live_client(self._typed_client)
+        self._typed_client = None
