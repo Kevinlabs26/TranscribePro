@@ -38,6 +38,9 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
+      - name: Production dependency audit
+        run: npm audit --omit=dev
+
       - name: Typecheck
         run: npm run typecheck
 

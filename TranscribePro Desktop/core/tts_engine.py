@@ -15,10 +15,12 @@ from zoneinfo import ZoneInfo
 from loguru import logger
 from config import settings
 from core.database import google_tts_characters, reserve_google_tts_characters
-
-
-class TTSUnavailable(RuntimeError):
-    pass
+from core.tts_openai import (
+    OPENAI_TTS_SAMPLE_RATE,
+    TTSUnavailable,
+    stream_openai_pcm,
+    synthesize_openai_wav,
+)
 
 
 # Offline neural voice pack (Chinese-English bilingual, ~160 MB one-time).
@@ -321,31 +323,20 @@ class TTSManager:
             except TTSUnavailable as exc:
                 logger.warning("French Edge audio unavailable before playback: {}", exc)
                 engine = "local"
+        if engine == "openai" and not settings.offline_mode:
+            try:
+                return await playback.play_pcm_async(self._stream_openai_pcm(text), OPENAI_TTS_SAMPLE_RATE)
+            except TTSUnavailable as exc:
+                logger.info("OpenAI TTS streaming unavailable, falling back to buffered synthesis: {}", exc)
         audio, _ = await self.synthesize(text, language=language, engine=engine)
         return await playback.play_async(audio)
 
+    async def _stream_openai_pcm(self, text, voice=None):
+        async for chunk in stream_openai_pcm(text, voice=voice):
+            yield chunk
+
     async def _synthesize_openai(self, text, voice=None):
-        profile = settings.get_provider_profile(settings.tts_provider_profile)
-        if not profile.get("api_key"):
-            raise TTSUnavailable("OpenAI-compatible TTS requires an API key.")
-        import httpx
-        from core.provider_http import provider_url
-        base = provider_url(profile.get("base_url") or "https://api.openai.com/v1").rstrip("/")
-        async with httpx.AsyncClient(timeout=30.0, trust_env=base.startswith("https://"), follow_redirects=False) as client:
-            resp = await client.post(
-                f"{base}/audio/speech",
-                headers={"Authorization": f"Bearer {profile['api_key']}"},
-                json={
-                    "model": settings.get_provider_model(settings.tts_provider_profile, "tts") or settings.tts_openai_model or "tts-1",
-                    "voice": voice or settings.tts_openai_voice or "alloy",
-                    "input": text or "TranscribePro voice preview.",
-                    "response_format": "wav",
-                },
-            )
-        if resp.status_code != 200:
-            from core.errors import format_http_error
-            raise TTSUnavailable(format_http_error("OpenAI-compatible TTS", resp))
-        return resp.content, "audio/wav"
+        return await synthesize_openai_wav(text, voice=voice)
 
     def _synthesize_sapi_sync(self, text, language=None):
         """Blocking SAPI synthesis — worker-thread ONLY (via asyncio.to_thread).

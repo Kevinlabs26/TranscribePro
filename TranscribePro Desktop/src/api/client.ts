@@ -22,9 +22,12 @@ export interface UpdateCheckResult {
   message: string
 }
 
-const daemonToken = () => window.electronAPI?.daemonToken ?? ''
+const readDaemonToken = () =>
+  window.electronAPI?.getDaemonToken?.()
+  ?? (window.electronAPI as { daemonToken?: string } | undefined)?.daemonToken
+  ?? ''
 const daemonHeaders = (): Record<string, string> => {
-  const token = daemonToken()
+  const token = readDaemonToken()
   return token ? { 'X-TranscribePro-Token': token } : {}
 }
 
@@ -308,10 +311,33 @@ export const api = {
       body: JSON.stringify({ profile_id: profileId }),
     }),
 
+  fetchProviderModels: (profileId: string) =>
+    request<{ models: string[] }>('/api/providers/models', {
+      method: 'POST',
+      body: JSON.stringify({ profile_id: profileId }),
+    }),
+
   testProviderModel: (profileId: string, modelId: string) =>
     request<{ status: string; model: string }>('/api/providers/test-model', {
       method: 'POST',
       body: JSON.stringify({ profile_id: profileId, model_id: modelId }),
+    }),
+
+  geminiLiveReadiness: () =>
+    request<{
+      mode: string
+      active: boolean
+      blockers: string[]
+      model: string
+      model_recognized: boolean
+      requested_model: string
+      known_models: string[]
+    }>('/api/gemini-live/readiness'),
+
+  testGeminiLive: (profileId = '', model = '') =>
+    request<{ status: string; model: string }>('/api/gemini-live/test', {
+      method: 'POST',
+      body: JSON.stringify({ profile_id: profileId, model }),
     }),
 
   checkConnectivity: () =>

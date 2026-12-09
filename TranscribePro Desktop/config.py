@@ -2,8 +2,10 @@
 TranscribePro - Configuration manager
 Unified persistence: .env → settings.json → keyring (API key only)
 """
+import errno
 import os
 import json
+import time
 from pathlib import Path
 from typing import Literal, Optional
 from pydantic import Field, field_validator
@@ -34,7 +36,7 @@ for _dir in (CONFIG_DIR, LOGS_DIR, RECORDINGS_DIR, MODELS_DIR):
         _dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
-APP_VERSION = "1.0.53"
+APP_VERSION = "1.0.54"
 APP_NAME = "TranscribePro"
 # GitHub owner/repo for default update + support links (override with TRANSCRIBEPRO_GITHUB_REPO).
 GITHUB_REPO = (os.getenv("TRANSCRIBEPRO_GITHUB_REPO") or "Kevinlabs26/TranscribePro").strip().strip("/")
@@ -58,6 +60,10 @@ _FALLBACK_SECRETS_FILE = CONFIG_DIR / "secrets.bin"
 import threading as _threading
 _settings_save_lock = _threading.Lock()
 _fallback_secrets_lock = _threading.Lock()
+
+# Retries for os.replace before degrading to an in-place write.
+# See _write_settings_file for why retrying alone is not enough.
+_SETTINGS_REPLACE_ATTEMPTS = 3
 ASR_LOCAL_MODELS = ("tiny", "base", "small", "medium", "large-v3")
 GOOGLE_FRENCH_VOICES = {
     "male": (
@@ -282,6 +288,10 @@ class Settings(BaseSettings):
     # Final transcript lines always come from the high-accuracy segment path.
     asr_live_captions: bool = Field(default=False)
     mt_engine: str = Field(default="auto")
+    live_speech_mode: str = Field(default="pipeline")
+    gemini_live_model: str = Field(default="gemini-4-live-translate")
+    gemini_live_provider_profile: str = Field(default="")
+    gemini_live_voice: str = Field(default="")
     tts_engine: str = Field(default="edge" if sys.platform == "darwin" else "local")
     tts_volume: int = Field(default=100)
     tts_mute: bool = Field(default=False)
@@ -290,6 +300,7 @@ class Settings(BaseSettings):
     tts_google_monthly_limit: int = Field(default=990_000, ge=0, le=9_007_199_254_740_991, strict=True)
     tts_openai_model: str = Field(default="tts-1")
     tts_openai_voice: str = Field(default="alloy")
+    tts_openai_instructions: str = Field(default="")
 
     @field_validator("offline_mode", mode="before")
     @classmethod
@@ -315,6 +326,9 @@ class Settings(BaseSettings):
             changed = True
         if self.tts_engine != "local":
             self.tts_engine = "local"
+            changed = True
+        if self.live_speech_mode != "pipeline":
+            self.live_speech_mode = "pipeline"
             changed = True
         return changed
 
@@ -375,6 +389,16 @@ class Settings(BaseSettings):
     @classmethod
     def _normalize_mt_engine(cls, value):
         return value if value in ("auto", "local_ollama") else "auto"
+
+    @field_validator("live_speech_mode", mode="before")
+    @classmethod
+    def _normalize_live_speech_mode(cls, value):
+        return value if value == "gemini_live" else "pipeline"
+
+    @field_validator("gemini_live_model", mode="before")
+    @classmethod
+    def _normalize_gemini_live_model(cls, value):
+        return value if value in ("gemini-4-live-translate", "gemini-4-live") else "gemini-4-live-translate"
 
     @field_validator("tts_engine", mode="before")
     @classmethod
@@ -500,10 +524,9 @@ def _save_fallback_secret(name, value):
                 if isinstance(protected_result, tuple)
                 else protected_result
             )
-            tmp = _FALLBACK_SECRETS_FILE.with_suffix(".bin.tmp")
-            _FALLBACK_SECRETS_FILE.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_bytes(protected)
-            os.replace(tmp, _FALLBACK_SECRETS_FILE)
+            _atomic_write_bytes(
+                _FALLBACK_SECRETS_FILE, protected, label="secrets.bin"
+            )
         return True
     except Exception as e:
         import logging
@@ -569,6 +592,100 @@ def _init_settings():
     return s
 
 
+def _is_rename_refused(exc: OSError) -> bool:
+    """True when a rename was refused by access policy rather than by real I/O failure.
+
+    Windows returns WinError 5 (ERROR_ACCESS_DENIED) when the redirector still
+    holds a delete-pending reference to the destination, which is what happens
+    on SMB shares and cloud-synced folders after a read. Some network/FUSE
+    mounts report EBUSY or EPERM for the same situation. ENOSPC, EROFS and
+    plain I/O errors are *not* rename refusals and must surface to the caller.
+    """
+    if isinstance(exc, PermissionError):
+        return True
+    if getattr(exc, "winerror", None) in (5, 32):  # ACCESS_DENIED, SHARING_VIOLATION
+        return True
+    return getattr(exc, "errno", None) in (errno.EACCES, errno.EPERM, errno.EBUSY)
+
+
+def _atomic_write_bytes(path: Path, data: bytes, *, label: str) -> None:
+    """Write data to path atomically, tolerating filesystems that refuse rename.
+
+    The fast path is write tmp then os.replace, so a crash mid-write cannot leave a
+    truncated file. That path is not universally available:
+
+    * On SMB/network shares and some cloud-sync folders (OneDrive, roaming profiles),
+      os.replace over a file this process has *just read* raises PermissionError
+      (WinError 5) on every attempt. The Windows redirector keeps a short-lived
+      delete-pending hold on the target after the read, so the replacement rename is
+      denied even though every handle is closed. Both callers here read the file
+      first: save_settings diffs removed provider profiles and _save_fallback_secret
+      merges into the existing map. That makes this the common case on those
+      filesystems rather than an edge case.
+    * Some FUSE/network mounts do not support rename between the two names.
+
+    Strategy:
+      1. Try os.replace with a few short backoff retries. This absorbs the transient
+         sharing-violation window on local NTFS and on shares where the hold has
+         already been released.
+      2. If every retry is refused, fall back to an in-place truncating write. That
+         gives up crash-atomicity but preserves the user data, which is strictly
+         better than returning False and rolling back the keyring entries that were
+         just written.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        try:
+            os.fsync(handle.fileno())
+        except OSError:
+            pass
+
+    last_error = None
+    for attempt in range(_SETTINGS_REPLACE_ATTEMPTS):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError as exc:
+            if not _is_rename_refused(exc):
+                # A genuine failure (ENOSPC, EROFS, IO error) must NOT be masked
+                # by the in-place fallback: the caller has to see it so it can
+                # roll the keyring back and keep on-disk state consistent.
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise
+            last_error = exc
+            if attempt < _SETTINGS_REPLACE_ATTEMPTS - 1:
+                time.sleep(0.05 * (attempt + 1))
+
+    import logging
+    logging.warning(
+        "atomic %s replace refused (%s); falling back to in-place write",
+        label,
+        last_error,
+    )
+    with open(path, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        try:
+            os.fsync(handle.fileno())
+        except OSError:
+            pass
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+
+
+def _write_settings_file(payload: str) -> None:
+    """Persist settings.json through the shared atomic writer."""
+    _atomic_write_bytes(_SETTINGS_FILE, payload.encode("utf-8"), label="settings.json")
+
+
 def save_settings():
     """Persist non-secrets to JSON and secrets to the OS keyring.
 
@@ -624,20 +741,9 @@ def save_settings():
             )
             return False
         try:
-            # Atomic write: serialize to a .tmp file in the same dir then
-            # rename. Without this a crash mid-write leaves a half-written
-            # settings.json and the user loses their preferences on reload.
             _SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = _SETTINGS_FILE.with_suffix(".json.tmp")
             payload = json.dumps(data, ensure_ascii=False, indent=2)
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(payload)
-                f.flush()
-                try:
-                    os.fsync(f.fileno())
-                except OSError:
-                    pass
-            os.replace(tmp, _SETTINGS_FILE)
+            _write_settings_file(payload)
         except Exception as e:
             import logging
             logging.error(f"Failed to save settings: {e}")

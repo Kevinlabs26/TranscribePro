@@ -8,9 +8,15 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AppUpdateStatus, Direction, FloatingSubtitle, FloatingSubtitles } from '../../src/types'
 
-const daemonToken = process.argv
-  .find((arg) => arg.startsWith('--transcribepro-daemon-token='))
-  ?.slice('--transcribepro-daemon-token='.length) ?? ''
+let cachedDaemonToken = ''
+
+function resolveDaemonToken(): string {
+  if (!cachedDaemonToken) {
+    const receivedToken = ipcRenderer.sendSync('get-daemon-token')
+    cachedDaemonToken = typeof receivedToken === 'string' ? receivedToken : ''
+  }
+  return cachedDaemonToken
+}
 
 /**
  * Safe API definition:
@@ -19,7 +25,7 @@ const daemonToken = process.argv
  * send/sendSync 
  */
 const api = {
-  daemonToken,
+  getDaemonToken: (): string => resolveDaemonToken(),
  // === ===
   minimize: () => ipcRenderer.send('window-minimize'),
   maximize: () => ipcRenderer.send('window-maximize'),

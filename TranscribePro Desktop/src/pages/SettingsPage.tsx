@@ -13,23 +13,31 @@ import { useTranslation } from '../i18n'
 import { languageOptions, colorOptions } from '../shared/constants'
 import { applyTheme } from '../shared/theme'
 import { APP_VERSION } from '../shared/product'
-import { PROVIDER_PRESETS, type ProviderPreset } from '../shared/providerPresets'
+import { PROVIDER_PRESETS, isLiveSpeechModel, type ProviderPreset } from '../shared/providerPresets'
 import { CloseIcon, CheckCircleIcon } from '../components/Icons'
 import { SettingsSection } from '../components/SettingsSection'
 import { GoogleTtsSetup } from '../components/GoogleTtsSetup'
+import { GeminiLiveSettings } from '../components/GeminiLiveSettings'
+import { ProviderModelPicker } from '../components/ProviderModelPicker'
 import { SubtitleSettingsPreview } from '../components/SubtitleSettingsPreview'
 import { useFeedback } from '../components/AppFeedback'
 import { normalizeSubtitleMode } from '../shared/subtitleMode'
 import { useSettingsLeaveGuard } from '../hooks/useSettingsLeaveGuard'
+import {
+  getVisibleSettingsTabs,
+  isGeminiLiveHidingLegacyTabs,
+  resolveActiveSettingsTab,
+  type SettingsTabKey,
+} from '../shared/settingsVisibility'
 
-type TabKey = 'general' | 'api' | 'asr' | 'mt' | 'tts' | 'subtitle' | 'data' | 'advanced'
+type TabKey = SettingsTabKey
 
 /** Settings for user-provided services and local engines. */
 const APP_TABS: { key: TabKey; labelKey: string }[] = [
   { key: 'general', labelKey: 'settings.tab.general' },
   { key: 'api', labelKey: 'settings.tab.api' },
-  { key: 'asr', labelKey: 'settings.tab.asr' },
   { key: 'mt', labelKey: 'settings.tab.mt' },
+  { key: 'asr', labelKey: 'settings.tab.asr' },
   { key: 'tts', labelKey: 'settings.tab.tts' },
   { key: 'subtitle', labelKey: 'settings.tab.subtitle' },
   { key: 'data', labelKey: 'settings.tab.data' },
@@ -43,7 +51,7 @@ interface SettingsPageProps {
 export const SettingsPage: React.FC<SettingsPageProps> = () => {
   const navigate = useNavigate()
   const location = useLocation()
-  const returnTo = ['/', '/send', '/history', '/glossary', '/recordings', '/stats', '/support', '/billing'].includes(location.state?.returnTo)
+  const returnTo = ['/', '/send', '/history', '/glossary', '/recordings', '/stats', '/support'].includes(location.state?.returnTo)
     ? location.state.returnTo : '/'
   const [searchParams] = useSearchParams()
   const { t, setLocale } = useTranslation()
@@ -51,6 +59,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [activeTab, setActiveTab] = useState<TabKey>('general')
+  const hideLegacySpeechTabs = isGeminiLiveHidingLegacyTabs(settings)
+  const visibleTabs = getVisibleSettingsTabs(APP_TABS, settings)
   const [googleTtsUsage, setGoogleTtsUsage] = useState<Awaited<ReturnType<typeof api.getGoogleTtsUsage>> | null>(null)
   const [previewBusy, setPreviewBusy] = useState(false)
   const stopTtsPreview = useRef<(() => void) | null>(null)
@@ -105,7 +115,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
   const [editingModelType, setEditingModelType] = useState<ProviderModelType>('text')
   const [providerDraftDirty, setProviderDraftDirty] = useState(false)
   const [providerTests, setProviderTests] = useState<Record<string, 'verified' | 'failed'>>({})
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([])
+  const [fetchingModels, setFetchingModels] = useState(false)
   const providerTestRevision = useRef(0)
+
+  useEffect(() => {
+    setDiscoveredModels([])
+  }, [selectedProviderId])
   const pageRef = useRef<HTMLDivElement | null>(null)
   const failoverMenuRef = useRef<HTMLDetailsElement | null>(null)
 
@@ -161,10 +177,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
   // Deep-link: /settings?tab=api|asr|mt|tts|subtitle|advanced
   useEffect(() => {
     const tab = (searchParams.get('tab') || '').toLowerCase() as TabKey
-    const allowed: TabKey[] = ['general', 'api', 'asr', 'mt', 'tts', 'subtitle', 'data', 'advanced']
-    if (!allowed.includes(tab)) return
-    setActiveTab(tab)
-  }, [searchParams])
+    if (!APP_TABS.some((item) => item.key === tab)) return
+    setActiveTab(resolveActiveSettingsTab(tab, settings))
+  }, [searchParams, hideLegacySpeechTabs])
+
+  useEffect(() => {
+    const resolved = resolveActiveSettingsTab(activeTab, settings)
+    if (resolved !== activeTab) {
+      setActiveTab(resolved)
+    }
+  }, [hideLegacySpeechTabs, activeTab])
 
   // When the profile section becomes dirty again, clear any lingering
   // "Saved" badge on the button so the user knows the previous save
@@ -365,6 +387,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
     if (!settings) return
     const leavingOfflineMode =
       (key === 'mt_engine' && value === 'auto')
+      || (key === 'live_speech_mode' && value === 'gemini_live')
       || (key === 'asr_engine' && value === 'custom_openai')
       || (key === 'tts_engine' && (value === 'openai' || value === 'google'))
     const next = {
@@ -377,6 +400,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       next.asr_engine = 'local'
       next.mt_engine = 'local_ollama'
       next.tts_engine = 'local'
+      next.live_speech_mode = 'pipeline'
     }
     setSettings(next)
     setSaving(true)
@@ -733,23 +757,58 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
     return duplicate
   }
 
-  const addProviderModel = (profileId: string) => {
-    const name = modelNameDraft.trim()
-    if (!settings || !addingModelType || !name || isDuplicateModel(profileId, addingModelType, name)) return
+  const addProviderModelEntry = (profileId: string, modelType: ProviderModelType, rawName: string) => {
+    const name = rawName.trim()
+    if (!settings || !name || isDuplicateModel(profileId, modelType, name)) return false
     const profiles = (settings.provider_profiles || []).map((profile) => profile.id !== profileId
       ? profile
       : {
           ...profile,
           models: [...(profile.models || []), {
             id: crypto.randomUUID(),
-            type: addingModelType,
+            type: modelType,
             name,
           }],
         })
     setSettings({ ...settings, provider_profiles: profiles })
     markProviderDraftDirty()
+    return true
+  }
+
+  const addProviderModel = (profileId: string) => {
+    if (!addingModelType) return
+    if (!addProviderModelEntry(profileId, addingModelType, modelNameDraft)) return
     setAddingModelType(null)
     setModelNameDraft('')
+  }
+
+  const fetchSelectedProviderModels = async (profileId: string) => {
+    if (providerDraftDirty) {
+      const msg = t('settings.api.save_first', 'Save the profile first before testing')
+      setMessage(msg)
+      toast(msg, 'error')
+      return
+    }
+    setFetchingModels(true)
+    try {
+      const response = await api.fetchProviderModels(profileId)
+      const fetched = response.models || []
+      setDiscoveredModels(fetched)
+      if (fetched.length === 0) {
+        toast(t('settings.api.models_empty', 'No models returned by this provider.'), 'info')
+      } else {
+        toast(t('settings.api.models_fetched', 'Found {count} models', { count: fetched.length }), 'success')
+      }
+    } catch (exc: any) {
+      const detail = String(exc?.message || '').trim()
+      const msg = detail
+        ? t('settings.connection_failed_with_reason', 'Connection failed: {reason}', { reason: detail })
+        : t('settings.connection_failed', 'Connection failed')
+      setMessage(msg, 'error')
+      toast(msg, 'error')
+    } finally {
+      setFetchingModels(false)
+    }
   }
 
   const removeProviderModel = (profileId: string, modelId: string) => {
@@ -1027,7 +1086,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               <section className="model-library" aria-label={t('settings.api.model_library', 'Model library')}>
                 <div className="model-library-head">
                   <span>{t('settings.api.model_library', 'Model library')}</span>
-                  {!addingModelType && <button type="button" className="s-btn" onClick={() => setAddingModelType('text')}>{t('settings.api.add_model', '+ Add model')}</button>}
+                  <div className="model-library-actions">
+                    <button
+                      type="button"
+                      className="s-btn"
+                      disabled={fetchingModels}
+                      onClick={() => void fetchSelectedProviderModels(selectedProvider.id)}
+                    >
+                      {fetchingModels
+                        ? t('settings.api.fetching_models', 'Fetching…')
+                        : t('settings.api.fetch_models', 'Fetch models')}
+                    </button>
+                    {!addingModelType && <button type="button" className="s-btn" onClick={() => setAddingModelType('text')}>{t('settings.api.add_model', '+ Add model')}</button>}
+                  </div>
                 </div>
                 <div className="model-library-list">
                   {(selectedProvider.models || []).map((model) => (
@@ -1040,7 +1111,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                         </select>
                       ) : (
                         <span className={`model-kind model-kind--${model.type}`}>
-                          {model.type === 'text' ? t('settings.model_type_text', 'Translation') : model.type === 'asr' ? t('settings.model_type_asr', 'Recognition') : t('settings.model_type_tts', 'Output')}
+                          {isLiveSpeechModel(model.name)
+                            ? t('settings.model_type_live', 'Realtime speech')
+                            : model.type === 'text'
+                              ? t('settings.model_type_text', 'Translation')
+                              : model.type === 'asr'
+                                ? t('settings.model_type_asr', 'Recognition')
+                                : t('settings.model_type_tts', 'Output')}
                         </span>
                       )}
                       {editingModelId === model.id ? (
@@ -1075,6 +1152,28 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                   ))}
                   {(selectedProvider.models || []).length === 0 && !addingModelType && <p className="model-library-empty">{t('settings.api.no_models', 'No models added yet')}</p>}
                 </div>
+                {String(selectedProvider.base_url || '').toLowerCase().includes('generativelanguage.googleapis.com') && (
+                  <p className="s-hint">
+                    {t(
+                      'settings.api.gemini_live_library_hint',
+                      'Gemini Live models do not need to be added here — saving your API key is enough. Keep 1 text model (e.g. gemini-2.5-flash) if you use AI briefs or history retry.',
+                    )}
+                  </p>
+                )}
+                {discoveredModels.length > 0 && (
+                  <ProviderModelPicker
+                    discoveredModels={discoveredModels}
+                    existingModels={selectedProvider.models || []}
+                    targetType={addingModelType || 'text'}
+                    onSelectModel={(modelName) => {
+                      const targetType = addingModelType || 'text'
+                      if (addProviderModelEntry(selectedProvider.id, targetType, modelName)) {
+                        toast(t('settings.api.model_added', 'Added model: {model}', { model: modelName }), 'success')
+                      }
+                    }}
+                    onClose={() => setDiscoveredModels([])}
+                  />
+                )}
                 {addingModelType && <div className="model-library-add">
                   <div className="model-name-input">
                     <select aria-label={t('settings.api.model_purpose', 'Model purpose')} value={addingModelType} onChange={(e) => setAddingModelType(e.target.value as ProviderModelType)}>
@@ -1447,9 +1546,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
         )
 
       /* ==================== MT ==================== */
-      case 'mt':
-        return (
-          <div className="s-group s-group--stack">
+      case 'mt': {
+        const legacyTranslationSections = (
+          <>
             <SettingsSection title={t('settings.mt.engine_title', 'Translation Engine')}>
               <label className="srow">
                 <span className="slabel">{t('settings.mt.engine_label', 'Translation mode')}</span>
@@ -1545,8 +1644,40 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                 })()}
               </SettingsSection>
             )}
+          </>
+        )
+        return (
+          <div className="s-group s-group--stack">
+            <GeminiLiveSettings
+              settings={settings}
+              onChange={update}
+              onAddGemini={() => {
+                setActiveTab('api')
+                addProviderProfile(PROVIDER_PRESETS.find((preset) => preset.id === 'gemini'))
+              }}
+            />
+            {hideLegacySpeechTabs ? (
+              <>
+                <p className="s-hint settings-live-hidden-hint">
+                  {t(
+                    'settings.gemini_live.hidden_tabs_hint',
+                    'Speech recognition and voice synthesis settings are hidden because Gemini Live handles live audio end-to-end. Switch back to Standard pipeline to configure them.',
+                  )}
+                </p>
+                <details className="settings-legacy-disclosure">
+                  <summary className="settings-legacy-summary">
+                    {t(
+                      'settings.gemini_live.legacy_text_toggle',
+                      'Text & insight model (optional — for summaries, briefs & history retry)',
+                    )}
+                  </summary>
+                  <div className="s-group s-group--stack">{legacyTranslationSections}</div>
+                </details>
+              </>
+            ) : legacyTranslationSections}
           </div>
         )
+      }
 
       /* ==================== TTS ==================== */
       case 'tts':
@@ -1645,12 +1776,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                 <select value={settings.tts_provider_profile || settings.provider_profiles?.[0]?.id || ''} onChange={(e) => {
                   const profile = (settings.provider_profiles || []).find((item) => item.id === e.target.value)
                   update('tts_provider_profile', e.target.value)
-                  update('tts_model_id', profile?.models?.find((model) => model.type === 'tts')?.id || '')
+                  update('tts_model_id', profile?.models?.find((model) => model.type === 'tts' && !isLiveSpeechModel(model.name))?.id || '')
                 }}>
                   {(settings.provider_profiles || []).length === 0 && (
                     <option value="">{t('settings.api.empty_title', 'Add a provider first')}</option>
                   )}
-                  {(settings.provider_profiles || []).filter((profile) => (profile.api_format || 'chat_completions') === 'chat_completions').map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+                  {(settings.provider_profiles || []).filter((profile) => {
+                    const fmt = profile.api_format || 'chat_completions'
+                    return fmt === 'chat_completions' || fmt === 'responses'
+                  }).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
                 </select>
               </label>
               {(() => {
@@ -1659,12 +1793,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                 )
                 return profile && <label className="srow">
                 <span className="slabel">{t('settings.tts.model', 'TTS Model')}</span>
-                <select value={settings.tts_model_id || profile.models?.find((model) => model.type === 'tts')?.id || ''}
+                <select value={settings.tts_model_id || profile.models?.find((model) => model.type === 'tts' && !isLiveSpeechModel(model.name))?.id || ''}
                   onChange={(e) => update('tts_model_id', e.target.value)}>
-                  {(profile.models || []).filter((model) => model.type === 'tts').length === 0 && (
+                  {(profile.models || []).filter((model) => model.type === 'tts' && !isLiveSpeechModel(model.name)).length === 0 && (
                     <option value="">{t('settings.api.add_tts_model_first', 'Add a TTS model on the API page first')}</option>
                   )}
-                  {(profile.models || []).filter((model) => model.type === 'tts').map((model) => (
+                  {(profile.models || []).filter((model) => model.type === 'tts' && !isLiveSpeechModel(model.name)).map((model) => (
                     <option key={model.id} value={model.id}>{model.name}</option>
                   ))}
                 </select>
@@ -1672,9 +1806,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               })()}
               <label className="srow">
                 <span className="slabel">{t('settings.tts.voice', 'TTS Voice')}</span>
-                <input type="text" value={settings.tts_openai_voice ?? 'alloy'}
+                <input type="text" list="openai-tts-voices" value={settings.tts_openai_voice ?? 'alloy'}
                   onChange={(e) => update('tts_openai_voice', e.target.value)}
                   placeholder="alloy" />
+                <datalist id="openai-tts-voices">
+                  {['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'].map((voiceName) => (
+                    <option key={voiceName} value={voiceName} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="srow">
+                <span className="slabel">{t('settings.tts.openai_instructions', 'Voice style instructions')}</span>
+                <input
+                  type="text"
+                  value={settings.tts_openai_instructions ?? ''}
+                  onChange={(e) => update('tts_openai_instructions', e.target.value)}
+                  placeholder={t('settings.tts.openai_instructions_placeholder', 'Optional for gpt-4o-mini-tts, e.g. Calm, natural interpreter tone')}
+                />
               </label>
             </>}
 
@@ -2035,7 +2183,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
           <button type="button" className="settings-back" onClick={() => navigate(returnTo)}>
             ← {t('settings.back', 'Back to workspace')}
           </button>
-          {APP_TABS.map((tab) => (
+          {visibleTabs.map((tab) => (
             <button type="button" key={tab.key} className={`settings-nav-item ${activeTab === tab.key ? 'active' : ''}`}
               aria-current={activeTab === tab.key ? 'page' : undefined} onClick={() => setActiveTab(tab.key)}>
               {t(tab.labelKey)}

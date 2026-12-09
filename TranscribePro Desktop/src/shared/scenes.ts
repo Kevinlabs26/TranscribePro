@@ -46,7 +46,7 @@ export const SCENES: Record<SceneId, SceneProfile> = {
     settings: {
       subtitle_mode: 'bilingual',
       vad_silence_duration: 0.8,
-      tts_mute: true,
+      tts_mute: false,
       auto_record: true,
     },
     summaryMode: 'meeting',
@@ -63,7 +63,7 @@ export const SCENES: Record<SceneId, SceneProfile> = {
     settings: {
       subtitle_mode: 'bilingual',
       vad_silence_duration: 1.0,
-      tts_mute: true,
+      tts_mute: false,
       auto_record: true,
     },
     summaryMode: 'lecture',
@@ -80,7 +80,7 @@ export const SCENES: Record<SceneId, SceneProfile> = {
     settings: {
       subtitle_mode: 'bilingual',
       vad_silence_duration: 0.6,
-      tts_mute: true,
+      tts_mute: false,
       auto_record: true,
     },
     summaryMode: 'video',
@@ -97,7 +97,7 @@ export const SCENES: Record<SceneId, SceneProfile> = {
     settings: {
       subtitle_mode: 'bilingual',
       vad_silence_duration: 0.7,
-      tts_mute: true,
+      tts_mute: false,
       auto_record: true,
     },
     summaryMode: 'meeting',

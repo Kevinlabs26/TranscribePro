@@ -20,6 +20,7 @@ import { languageOptions } from '../shared/constants'
 import { SCENE_ORDER, getScene, sceneSettingsPatch, type SceneId } from '../shared/scenes'
 import { ActionErrorBanner } from '../components/ActionErrorBanner'
 import { ToastStack, type ToastItem } from '../components/Toast'
+import { OutputVolumeControl } from '../components/OutputVolumeControl'
 import { classifyError, isRecoveredByTranslation } from '../shared/errorMap'
 
 interface ConsolePageProps {
@@ -86,6 +87,8 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [transcribeOnly, setTranscribeOnly] = useState(false)
+  const [ttsVolume, setTtsVolume] = useState(100)
+  const [ttsMuted, setTtsMuted] = useState(false)
   const [activeScene, setActiveScene] = useState<SceneId>('meeting')
   const [packOffer, setPackOffer] = useState<SessionEndedData | null>(null)
   const [firstSubCue, setFirstSubCue] = useState(false)
@@ -430,19 +433,34 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
     return () => window.removeEventListener('transcribepro-ws', listener)
   }, [handleEvent])
 
-  const startStream = (direction: Direction) => {
+  const startStream = async (direction: Direction) => {
     const { source, target, device } = routes[direction]
-    api.updateSettings(direction === 'receive'
-      ? { last_receive_source_lang: source, last_receive_target_lang: target }
-      : {
-          last_send_source_lang: source, last_send_target_lang: target,
-          last_send_input_device: device, last_send_output_device: macAudio ? 'vb-cable' : selectedOutputDevice,
-          last_send_transcribe_only: transcribeOnly,
-        }
-    ).catch((error: Error) => pushToast({
-      variant: 'warn',
-      title: t('console.remember_lang_failed', 'Could not remember language: {msg}', { msg: error.message }),
-    }))
+    if (direction === 'send' && !transcribeOnly) {
+      setTtsMuted(false)
+      await api.updateSettings({
+        last_send_source_lang: source,
+        last_send_target_lang: target,
+        last_send_input_device: device,
+        last_send_output_device: macAudio ? 'vb-cable' : selectedOutputDevice,
+        last_send_transcribe_only: transcribeOnly,
+        tts_mute: false,
+      }).catch((error: Error) => pushToast({
+        variant: 'warn',
+        title: t('console.remember_lang_failed', 'Could not remember language: {msg}', { msg: error.message }),
+      }))
+    } else {
+      api.updateSettings(direction === 'receive'
+        ? { last_receive_source_lang: source, last_receive_target_lang: target }
+        : {
+            last_send_source_lang: source, last_send_target_lang: target,
+            last_send_input_device: device, last_send_output_device: macAudio ? 'vb-cable' : selectedOutputDevice,
+            last_send_transcribe_only: transcribeOnly,
+          }
+      ).catch((error: Error) => pushToast({
+        variant: 'warn',
+        title: t('console.remember_lang_failed', 'Could not remember language: {msg}', { msg: error.message }),
+      }))
+    }
     sendCommand({
       command: `start_${direction}`,
       source_lang: source,
@@ -495,6 +513,8 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         }))
         setSelectedOutputDevice(saved.last_send_output_device || 'default')
         setTranscribeOnly(saved.last_send_transcribe_only ?? false)
+        setTtsVolume(saved.tts_volume ?? 100)
+        setTtsMuted(saved.tts_mute ?? false)
         setRoutesReady(true)
       }).catch(() => {
         if (active) retry = window.setTimeout(load, 2000)
@@ -938,6 +958,8 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
               <button type="button" className="ctrl-scene-chip" disabled={!routesReady || running || pending || testingOutput || typedSubmitting || !outputAvailable} onClick={async () => {
                 setTestingOutput(true)
                 try {
+                  setTtsMuted(false)
+                  await api.updateSettings({ tts_mute: false }).catch(() => {})
                   await api.testSpeechOutput(outputDevice, languageTarget)
                   pushToast({ title: t('console.speech_test_done', 'Test played. Check the microphone meter in your call app.'), variant: 'info' })
                 } catch (error) {
@@ -946,6 +968,25 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
                   setTestingOutput(false)
                 }
               }}>{testingOutput ? t('console.speech_test_running', 'Testing…') : t('console.speech_test', 'Test output')}</button>
+              <OutputVolumeControl
+                volume={ttsVolume}
+                muted={ttsMuted}
+                disabled={!routesReady}
+                onToggleMute={() => {
+                  const nextMuted = !ttsMuted
+                  setTtsMuted(nextMuted)
+                  void api.updateSettings({ tts_mute: nextMuted }).catch(() => {})
+                }}
+                onVolumeChange={(nextVolume) => {
+                  setTtsVolume(nextVolume)
+                  if (nextVolume > 0 && ttsMuted) setTtsMuted(false)
+                }}
+                onVolumeCommit={(nextVolume) => {
+                  const patch: Partial<AppSettings> = { tts_volume: nextVolume }
+                  if (nextVolume > 0 && ttsMuted) patch.tts_mute = false
+                  void api.updateSettings(patch).catch(() => {})
+                }}
+              />
             </div>}
             <div className="ctrl-field">
               <span className="ctrl-label">{t('receive.lang_label', 'Language')}</span>

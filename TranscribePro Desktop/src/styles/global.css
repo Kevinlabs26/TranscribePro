@@ -2243,6 +2243,7 @@ button, input, select, textarea {
 }
 [data-theme="light"] .subtitle-row .sr-status:is([data-subtitle-status="failed"], [data-subtitle-status="skipped"]) { color: #b91c1c; }
 .subtitle-row .sr-played { color: var(--green); }
+[data-theme="light"] .subtitle-row .sr-played { color: #16a34a; }
 .subtitle-row .sr-live-dot {
   width: 5px;
   height: 5px;
@@ -2817,6 +2818,12 @@ button, input, select, textarea {
   border-color: var(--border-hover);
   background: rgba(255, 255, 255, 0.04);
 }
+.model-library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
 .s-btn--primary { background: var(--blue); color: white; border-color: transparent; }
 .s-btn--primary:hover { background: var(--blue-hover); color: white; }
 .s-btn--danger { background: transparent; border: 1px solid rgba(239,68,68,0.15); color: var(--red); }
@@ -2968,7 +2975,24 @@ button, input, select, textarea {
 }
 .provider-editor-heading .provider-badge { margin-left: 6px; vertical-align: middle; }
 .provider-add { justify-content: center; gap: 4px; margin-top: 10px; border-color: var(--border); color: var(--text-secondary); }
-.console-live-draft { font-style: italic; opacity: .65; padding: 6px 12px; color: var(--text-muted); border-left: 2px solid var(--text-muted); margin: 0 12px 4px; }
+/* Live-draft line: italic signals "not final yet". The old rule used
+ * opacity: .65 on the whole element, which multiplied --text-muted down to
+ * roughly 2.4:1 on the light theme and made the draft unreadable. Keep the
+ * "provisional" feel with a lighter weight and a dashed accent instead of
+ * fading the glyphs themselves. */
+.console-live-draft {
+  font-style: italic;
+  padding: 6px 12px;
+  color: var(--text-secondary);
+  border-left: 2px dashed var(--border-hover);
+  margin: 0 12px 4px;
+  opacity: 1;
+}
+[data-theme="light"] .console-live-draft {
+  /* --text-secondary is #334155 on light, i.e. 10.35:1 on a white card. */
+  color: #475569;
+}
+/* draft-contrast-fix */
 .hp-auto-log { margin-top: 10px; padding: 6px 0; border-top: 1px dashed var(--border); }
 .hp-auto-log-toggle { background: none; border: none; padding: 4px 0; color: var(--text-secondary); font-size: 11.5px; cursor: pointer; text-decoration: underline dotted; }
 .hp-auto-log-toggle:hover { color: var(--text-primary); }
@@ -3018,6 +3042,14 @@ button, input, select, textarea {
 .model-action--danger:hover { color: var(--red); background: rgba(239,68,68,.1); }
 .model-name-edit { width: 100%; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--blue); border-radius: 6px; outline: 0; background: var(--bg-card); color: var(--text-main); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
 .model-library-empty { padding: 16px 10px; margin: 0; color: var(--text-muted); font-size: 11px; text-align: center; }
+.model-picker { border-top: 1px solid var(--border); background: rgba(255,255,255,.02); padding: 8px 10px; }
+.model-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; color: var(--text-secondary); font-size: 11px; }
+.model-picker-filter { flex: 1; height: 28px; padding: 0 8px; background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+.model-picker-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 150px; overflow-y: auto; }
+.model-picker-item { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-card); color: var(--text-main); cursor: pointer; font-size: 11px; }
+.model-picker-item:hover:not(:disabled) { border-color: var(--orange); }
+.model-picker-item:disabled { opacity: 0.55; cursor: default; }
+.model-picker-item code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-library-add { padding: 10px 14px; border-top: 1px solid var(--border); background: rgba(255,255,255,.015); }
 .model-name-input { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; }
 .model-name-input select, .model-name-input input { width: 100%; min-width: 0; height: 32px; background: var(--bg-card); color: var(--text-main); border: 1px solid var(--orange); border-radius: 7px; font-size: 12px; }
@@ -4981,8 +5013,13 @@ button, input, select, textarea {
 .hp-item-spk {
   font-size: 11px;
   font-weight: 600;
-  color: #a78bfa;
+  /* Was a hardcoded #a78bfa, which only reaches 2.72:1 on a white card. */
+  color: var(--speaker-accent, #a78bfa);
   overflow-wrap: anywhere;
+}
+/* Light theme needs a darker violet to clear WCAG AA (>= 4.5:1). */
+[data-theme="light"] .hp-item-spk {
+  color: #6d28d9;
 }
 
 .hp-item-time {
@@ -5019,6 +5056,9 @@ button, input, select, textarea {
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* Explicit colour: this used to inherit, which collapsed to a very light
+     tone on the light-theme card and made translated lines unreadable. */
+  color: var(--text-main);
 }
 
 /* Expand / collapse button */
@@ -7461,4 +7501,88 @@ button, input, select, textarea {
     width: 100%;
     justify-content: flex-start;
   }
+}
+
+.settings-live-hidden-hint {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+}
+
+.settings-legacy-disclosure {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.settings-legacy-summary {
+  padding: 12px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--fast), color var(--fast);
+}
+
+.settings-legacy-summary:hover {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-main);
+}
+
+[data-theme="light"] .settings-legacy-summary:hover {
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.settings-legacy-disclosure[open] .settings-legacy-summary {
+  border-bottom: 1px solid var(--border);
+  color: var(--text-main);
+}
+
+.settings-legacy-disclosure[open] > .s-group--stack {
+  padding: 12px;
+}
+
+.ctrl-volume-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  height: 26px;
+}
+
+.ctrl-volume-mute {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ctrl-volume-mute:hover:not(:disabled) {
+  color: var(--text-main);
+}
+
+.ctrl-volume-mute.is-muted {
+  color: var(--orange);
+}
+
+.ctrl-volume-slider {
+  width: 64px;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+
+.ctrl-volume-value {
+  min-width: 30px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }

@@ -18,7 +18,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
-import { createHashRouter, RouterProvider, matchPath, Routes, Route, useNavigate, useLocation } from 'react-router-dom'
+import { Navigate, Route, RouterProvider, Routes, createHashRouter, matchPath, useLocation, useNavigate } from 'react-router-dom'
 import { ConsolePage } from './pages/ConsolePage'
 import { HistoryPage } from './pages/HistoryPage'
 import { RecordingsPage } from './pages/RecordingsPage'
@@ -29,6 +29,11 @@ import { ByoSupportPage } from './pages/ByoSupportPage'
 import { StatsPage } from './pages/StatsPage'
 import { APP_DISPLAY_NAME, APP_VERSION } from './shared/product'
 import { applyTheme } from './shared/theme'
+import {
+  applySpeechOutputStatus,
+  consumeBufferedSpeechStatus,
+  type SpeechStatus,
+} from './shared/speechStatusBuffer'
 import {
   BookIcon, LogoIcon, RecordIcon, HistoryIcon, SettingsIcon,
   ChartIcon, MicIcon, MinusIcon, MaximizeIcon, CloseIcon, RefreshIcon,
@@ -304,6 +309,7 @@ const AppShell: React.FC = () => {
     receive: new Map(),
     send: new Map(),
   })
+  const pendingSpeechStatuses = useRef<Map<number, SpeechStatus>>(new Map())
   const [liveSubtitles, setLiveSubtitles] = useState<Record<Direction, SubtitleEntry[]>>({
     receive: [],
     send: [],
@@ -314,6 +320,7 @@ const AppShell: React.FC = () => {
   })
   const resetLiveSubtitles = useCallback((direction: Direction) => {
     liveSubtitleMaps.current[direction].clear()
+    if (direction === 'send') pendingSpeechStatuses.current.clear()
     window.electronAPI?.sendSubtitleUpdate(direction, null)
     setLiveSubtitles((prev) => ({ ...prev, [direction]: [] }))
     setCopyProgress((prev) => ({ ...prev, [direction]: { scope: prev[direction].scope + 1, through: 0 } }))
@@ -346,25 +353,9 @@ const AppShell: React.FC = () => {
   const handleDaemonEvent = useCallback((event: WSEvent) => {
     window.dispatchEvent(new CustomEvent('transcribepro-ws', { detail: event }))
     if (event.type === 'speech_output') {
-      const { status, sentence_id } = event.data
       setSpeechOutput(event.data)
       const map = liveSubtitleMaps.current.send
-      let updated = false
-      if (sentence_id != null) {
-        const entry = map.get(sentence_id)
-        if (entry && entry.speechStatus !== status) {
-          map.set(sentence_id, { ...entry, speechStatus: status })
-          updated = true
-        }
-      } else if (status === 'cancelled') {
-        for (const [id, entry] of map) {
-          if (entry.speechStatus === 'queued' || entry.speechStatus === 'synthesizing' || entry.speechStatus === 'playing') {
-            map.set(id, { ...entry, speechStatus: status })
-            updated = true
-          }
-        }
-      }
-      if (updated) {
+      if (applySpeechOutputStatus(map, pendingSpeechStatuses.current, event.data)) {
         const send = Array.from(map.values())
         setLiveSubtitles(prev => ({ ...prev, send }))
       }
@@ -402,7 +393,9 @@ const AppShell: React.FC = () => {
         }),
         startMs: result.start_ms ?? previous?.startMs,
         endMs: result.end_ms ?? previous?.endMs,
-        speechStatus: previous?.speechStatus,
+        speechStatus: direction === 'send'
+          ? consumeBufferedSpeechStatus(pendingSpeechStatuses.current, result.sentence_id, previous?.speechStatus)
+          : previous?.speechStatus,
         translationFailed: result.translation_failed,
         historyEntryId: result.history_entry_id,
         sessionId: result.session_id,
@@ -664,7 +657,9 @@ const AppShell: React.FC = () => {
             <Route path="/history" element={pageShell(<HistoryPage />)} />
             <Route path="/stats" element={pageShell(<StatsPage />)} />
             <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/billing" element={pageShell(<ByoSupportPage />)} />
+            {/* /billing is a legacy alias from the pre-BYO build; BYO has no
+                billing surface, so it resolves to the support page. */}
+            <Route path="/billing" element={<Navigate to="/support" replace />} />
             <Route path="/support" element={pageShell(<ByoSupportPage />)} />
           </Routes>
         </main>

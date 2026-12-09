@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { PROVIDER_PRESETS } from './providerPresets'
+import { PROVIDER_PRESETS, isLiveSpeechModel } from './providerPresets'
 
 describe('PROVIDER_PRESETS', () => {
+  it('detects live speech models by model name rather than UUID id', () => {
+    expect(isLiveSpeechModel('models/gemini-4-live-translate')).toBe(true)
+    expect(isLiveSpeechModel('gemini-4-live')).toBe(true)
+    expect(isLiveSpeechModel('8f3c1e2a-9b14-4d7c-b0a1-1234567890ab')).toBe(false)
+    expect(isLiveSpeechModel('gemini-2.5-flash')).toBe(false)
+  })
   it('has unique ids and names', () => {
     const ids = PROVIDER_PRESETS.map((p) => p.id)
     const names = PROVIDER_PRESETS.map((p) => p.name)

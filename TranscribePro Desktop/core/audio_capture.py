@@ -3,6 +3,7 @@ import threading
 import sounddevice as sd
 import soundcard as sc
 import os
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -412,14 +413,15 @@ class ProcessAudioCapture:
             pass
 
     def _run(self):
+        temp_dir = None
         wav_path = None
         try:
             helper = os.path.join(os.path.dirname(os.path.dirname(__file__)), "native", "bin", "ApplicationLoopback.exe")
             if not os.path.exists(helper):
                 raise RuntimeError("Application loopback helper is unavailable")
-            fd, wav_path = tempfile.mkstemp(suffix=".wav")
-            os.close(fd)
-            os.unlink(wav_path)
+            # Allocate a private temp directory so the WAV filename is not subject to TOCTOU races.
+            temp_dir = tempfile.mkdtemp(prefix="transcribepro_loopback_")
+            wav_path = os.path.join(temp_dir, "loopback.wav")
             self._process = subprocess.Popen([helper, str(self.process_id), "includetree", wav_path], creationflags=subprocess.CREATE_NO_WINDOW)
             offset = 44
             # Source rate is read once from the WAV header (bytes 24-27, little-endian uint32).
@@ -465,11 +467,8 @@ class ProcessAudioCapture:
                     self._process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     logger.warning("Application loopback helper still holds its temporary WAV")
-            if wav_path and os.path.exists(wav_path):
-                try:
-                    os.unlink(wav_path)
-                except OSError as error:
-                    logger.warning(f"Could not remove application loopback WAV: {error}")
+            if temp_dir and os.path.exists(temp_dir):
+                shutil.rmtree(temp_dir, ignore_errors=True)
 
 class MicrophoneCapture:
     def __init__(self, device_id=None, sample_rate=16000, channels=1):

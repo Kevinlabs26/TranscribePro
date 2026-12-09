@@ -40,7 +40,11 @@ _REDACT_INLINE = re.compile(
 def redact_text(value: str) -> str:
     value = re.sub(r"(?i)\bbearer\s+[^\s,;\"']+", "Bearer ***REDACTED***", value)
     value = _REDACT_INLINE.sub(r"\g<1>***REDACTED***", value)
-    value = re.sub(r"\b(?:sk-|gsk_)[A-Za-z0-9_-]{12,}", "***REDACTED***", value)
+    value = re.sub(
+        r"\b(?:(?:sk-|gsk_)[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,})",
+        "***REDACTED***",
+        value,
+    )
     value = re.sub(r"(https?://)[^\s/@]+:[^\s/@]+@", r"\1***REDACTED***@", value)
 
     def secrets(data: Any, sensitive: bool = False):

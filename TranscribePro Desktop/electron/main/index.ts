@@ -26,7 +26,12 @@ import { hotkeyManager } from './hotkeys'
 import { subtitleWindowManager } from './subtitle-window'
 import { setupAutoUpdater } from './updater'
 import { getCompletedUpdate, recordLaunchedVersion } from './update-completion'
-import { isNetworkPath, isTrustedWindowSender, protectWindowNavigation } from './security'
+import {
+  isSafeExternalUrl,
+  isSafeLocalDirectoryPath,
+  isTrustedWindowSender,
+  protectWindowNavigation,
+} from './security'
 
 const dataDirOverride = (process.env.TRANSCRIBEPRO_DATA_DIR || '').trim()
 // Pin the existing profile before setting Electron's public application name.
@@ -85,7 +90,6 @@ function createMainWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      additionalArguments: [`--transcribepro-daemon-token=${DAEMON_TOKEN}`],
     },
   })
 
@@ -116,7 +120,7 @@ function createMainWindow(): void {
 
   // 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https:') || url.startsWith('http:')) {
+    if (isSafeExternalUrl(url, false)) {
       shell.openExternal(url)
     }
     return { action: 'deny' }
@@ -133,6 +137,10 @@ function createMainWindow(): void {
 // IPC 
 // ============================================================
 function setupIPC(): void {
+  // Expose daemon auth token only via trusted IPC instead of renderer process argv.
+  ipcMain.on('get-daemon-token', (event) => {
+    event.returnValue = isTrustedWindowSender(event) ? DAEMON_TOKEN : ''
+  })
   ipcMain.handle('app-update-completed', event => {
     if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return null
     return completedUpdate
@@ -226,12 +234,8 @@ function setupIPC(): void {
     if (!isTrustedWindowSender(event)) return { ok: false }
     const raw = String(url || '').trim()
     // http(s) for docs/releases; mailto for tips/support
-    const allowed =
-      raw.startsWith('https:') ||
-      raw.startsWith('http:') ||
-      raw.startsWith('mailto:')
-    if (!allowed) {
-      logger.warn(`openExternal blocked scheme: ${raw.slice(0, 32)}`)
+    if (!isSafeExternalUrl(raw, true)) {
+      logger.warn(`openExternal blocked URL: ${raw.slice(0, 32)}`)
       return { ok: false }
     }
     try {
@@ -246,28 +250,27 @@ function setupIPC(): void {
   ipcMain.handle('open-path', async (event, targetPath: string) => {
     if (!isTrustedWindowSender(event)) return { ok: false }
     const raw = String(targetPath || '').trim()
-    if (!raw) return { ok: false }
-    // Security: shell.openPath on a FILE executes it with user privileges.
-    // Only directories may be opened; UNC paths are rejected outright.
-    if (isNetworkPath(raw)) {
-      logger.warn(`openPath blocked UNC path: ${raw.slice(0, 32)}`)
+    if (!isSafeLocalDirectoryPath(raw)) {
+      logger.warn(`openPath blocked unsafe target: ${raw.slice(0, 32)}`)
       return { ok: false }
     }
+    const resolvedDirectory = path.resolve(raw)
     try {
       // Create folder if missing (Windows Explorer cannot open a non-existent path).
       try {
-        if (!fs.existsSync(raw)) {
-          fs.mkdirSync(raw, { recursive: true })
+        if (!fs.existsSync(resolvedDirectory)) {
+          fs.mkdirSync(resolvedDirectory, { recursive: true })
         }
       } catch (mkdirErr) {
         logger.warn(`openPath mkdir failed: ${mkdirErr}`)
       }
-      const st = fs.statSync(raw)
-      if (!st.isDirectory()) {
-        logger.warn(`openPath blocked non-directory target: ${raw.slice(0, 64)}`)
+      // Reject symlinks/junctions and files so shell.openPath only opens real directories.
+      const targetStat = fs.lstatSync(resolvedDirectory)
+      if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
+        logger.warn(`openPath blocked non-directory or symlink target: ${resolvedDirectory.slice(0, 64)}`)
         return { ok: false }
       }
-      const err = await shell.openPath(raw)
+      const err = await shell.openPath(resolvedDirectory)
       if (err) {
         logger.error(`openPath failed: ${err}`)
         return { ok: false, error: err }
@@ -335,7 +338,10 @@ app.whenReady().then(async () => {
     logger.error(`Python Daemon failed: ${err}`)
   }
 
-  // 2. Main window
+  // 2. IPC handlers (must be registered before any renderer loads)
+  setupIPC()
+
+  // 3. Main window
   createMainWindow()
 
   // Surface hard daemon failures after auto-restart budget is exhausted
@@ -349,15 +355,12 @@ app.whenReady().then(async () => {
     dialog.showErrorBox('TranscribePro engine stopped', info.message)
   })
 
-  // 3. Tray
+  // 4. Tray
   trayManager.init(mainWindow!)
 
-  // 4. Global hotkeys
+  // 5. Global hotkeys
   hotkeyManager.init(mainWindow!)
   hotkeyManager.registerAll()
-
-  // 5. IPC
-  setupIPC()
 
   // 6. Optional electron-updater (packaged + feed configured)
   setupAutoUpdater(() => mainWindow, () => translationActive)

@@ -31,6 +31,8 @@ import {
 import { useFeedback } from './AppFeedback'
 import { normalizeSubtitleMode } from '../shared/subtitleMode'
 import { finalizedSubtitles, selectedSubtitleText } from '../shared/subtitleSelection'
+import type { ResolvedTheme } from '../shared/theme'
+import { getCurrentResolvedTheme, resolvePanelSubtitleColor } from '../shared/subtitleColor'
 
 const SPEAKER_COLORS = [
   '#4fc3f7', '#ffd54f', '#81c784', '#f06292',
@@ -128,6 +130,7 @@ export const SubtitlePanel: React.FC<Props> = ({
   const [mergeLevel, setMergeLevel] = useState<MergeLevel>(() => loadMergeLevel())
   const [fontSize, setFontSize] = useState(13)
   const [textColor, setTextColor] = useState('#ececec')
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(getCurrentResolvedTheme)
   const [displayOpen, setDisplayOpen] = useState(false)
   const displayRef = useRef<HTMLDivElement | null>(null)
   const moreRef = useRef<HTMLDetailsElement | null>(null)
@@ -167,6 +170,15 @@ export const SubtitlePanel: React.FC<Props> = ({
     }
     window.addEventListener('subtitle-settings-change', syncSettings)
     return () => window.removeEventListener('subtitle-settings-change', syncSettings)
+  }, [])
+
+  useEffect(() => {
+    const handleThemeChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ resolved?: ResolvedTheme }>).detail
+      setResolvedTheme(detail?.resolved ?? getCurrentResolvedTheme())
+    }
+    window.addEventListener('app-theme-change', handleThemeChange)
+    return () => window.removeEventListener('app-theme-change', handleThemeChange)
   }, [])
 
   useEffect(() => {
@@ -456,9 +468,11 @@ export const SubtitlePanel: React.FC<Props> = ({
     const rowMode = e.inputKind === 'typed' ? 'bilingual' : mode
     const color = spkColor(e.speakerId)
     const tag = spkTag(e.speakerId)
+    // Keep stored subtitle_color untouched, but map bright hues to dark ink on light bubbles.
+    const resolvedTargetColor = resolvePanelSubtitleColor(textColor, resolvedTheme)
     // Neutral target color for meeting look; speaker color only on the name tag.
     const tgtS: React.CSSProperties = {
-      color: textColor,
+      color: resolvedTargetColor,
       fontWeight: e.isFinal ? 500 : 400,
       fontStyle: e.isFinal ? 'normal' : 'italic',
       fontSize,
@@ -558,7 +572,13 @@ export const SubtitlePanel: React.FC<Props> = ({
           {displayName && (
             <span
               className="sr-speaker"
-              style={{ color: isMe ? '#fb923c' : isOther ? '#a78bfa' : color }}
+              style={{
+                color: isMe
+                  ? (resolvedTheme === 'light' ? '#c2410c' : '#fb923c')
+                  : isOther
+                    ? (resolvedTheme === 'light' ? '#7c3aed' : '#a78bfa')
+                    : color,
+              }}
             >
               {displayName}
             </span>
@@ -586,7 +606,7 @@ export const SubtitlePanel: React.FC<Props> = ({
         </div>
       </div>
     )
-  }, [textColor, fontSize, mode, highlightSource, highlightTarget, streamType, speakerIds.length, t, copyLine, retryingEntryId, retryTranslation])
+  }, [textColor, resolvedTheme, fontSize, mode, highlightSource, highlightTarget, streamType, speakerIds.length, t, copyLine, retryingEntryId, retryTranslation])
   const renderedRows = useMemo(() => displayed.map(renderRow), [displayed, renderRow])
 
   return (

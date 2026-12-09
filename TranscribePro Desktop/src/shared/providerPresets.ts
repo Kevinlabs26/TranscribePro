@@ -19,6 +19,28 @@ export interface ProviderPreset {
   local?: boolean
 }
 
+
+/**
+ * Gemini Live models are speech-to-speech translators reached over a
+ * WebSocket (BidiGenerateContent). They are NOT usable through the plain
+ * OpenAI-compatible ``/audio/speech`` TTS endpoint, so tagging them as
+ * ``tts`` makes the app POST a model name that endpoint does not serve and
+ * every synthesis attempt fails with 404.
+ *
+ * They are driven from the dedicated Gemini Live section (Settings ->
+ * Translation) instead, which reads ``settings.gemini_live_model`` directly.
+ * Treat them as translation models so they stay out of the TTS picker.
+ */
+const LIVE_SPEECH_MODEL_PATTERN = /(^|[/:_-])live([/:_-]|$)/i
+
+export function isLiveSpeechModel(modelId: string | undefined | null): boolean {
+  const name = String(modelId || '')
+  if (!name) return false
+  // "live" must appear as its own segment: gemini-4-live-translate,
+  // gemini-4-live, models/gemini-4-live. A name like "olive-tts" is not one.
+  return LIVE_SPEECH_MODEL_PATTERN.test(name.split('/').pop() || '')
+}
+
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: 'cerebras',
@@ -69,6 +91,14 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     api_format: 'chat_completions',
     // Any model the user has pulled locally works.
     text_model: 'llama3.1',
+    local: true,
+  },
+  {
+    id: 'local-gateway',
+    name: 'Local Gateway',
+    base_url: 'http://127.0.0.1:8317/v1',
+    api_format: 'chat_completions',
+    text_model: 'gpt-5',
     local: true,
   },
 ]

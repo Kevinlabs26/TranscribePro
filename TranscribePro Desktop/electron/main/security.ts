@@ -6,6 +6,37 @@ export function isNetworkPath(value: string): boolean {
   return /^[\\/]{2}/.test(value)
 }
 
+const ASCII_CONTROL_PATTERN = /[\u0000-\u001f\u007f]/
+
+/** Validate external URLs against strict scheme, host, and credential rules. */
+export function isSafeExternalUrl(rawUrl: string, allowMailto = false): boolean {
+  const trimmedUrl = String(rawUrl || '').trim()
+  if (!trimmedUrl || ASCII_CONTROL_PATTERN.test(trimmedUrl)) return false
+  let parsedUrl: URL
+  try {
+    parsedUrl = new URL(trimmedUrl)
+  } catch {
+    return false
+  }
+  if (parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:') {
+    if (!/^https?:\/\//i.test(trimmedUrl)) return false
+    return Boolean(parsedUrl.hostname) && !parsedUrl.username && !parsedUrl.password
+  }
+  if (allowMailto && parsedUrl.protocol === 'mailto:') {
+    const recipient = parsedUrl.pathname.trim()
+    return recipient.includes('@') && !/\s/.test(recipient)
+  }
+  return false
+}
+
+/** Validate local directory targets before creating or opening them in shell. */
+export function isSafeLocalDirectoryPath(targetPath: string): boolean {
+  const trimmedPath = String(targetPath || '').trim()
+  if (!trimmedPath || ASCII_CONTROL_PATTERN.test(trimmedPath)) return false
+  if (isNetworkPath(trimmedPath)) return false
+  return path.isAbsolute(trimmedPath)
+}
+
 export function isProjectDaemonProcess(process: unknown, pythonExe: string): boolean {
   if (!process || typeof process !== 'object' || !path.isAbsolute(pythonExe)) return false
   const info = process as { ExecutablePath?: unknown; CommandLine?: unknown }

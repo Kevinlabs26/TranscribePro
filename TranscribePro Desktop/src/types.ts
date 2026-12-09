@@ -140,6 +140,10 @@ export interface AppSettings {
   vad_engine?: string
   asr_live_captions?: boolean
   mt_engine: 'auto' | 'local_ollama'
+  live_speech_mode?: 'pipeline' | 'gemini_live'
+  gemini_live_model?: 'gemini-4-live-translate' | 'gemini-4-live' | string
+  gemini_live_provider_profile?: string
+  gemini_live_voice?: string
 
   tts_engine: 'local' | 'edge' | 'openai' | 'sherpa' | 'google'
   tts_voice_edge: string
@@ -148,6 +152,7 @@ export interface AppSettings {
   tts_google_monthly_limit: number
   tts_openai_model: string
   tts_openai_voice: string
+  tts_openai_instructions?: string
   tts_volume: number
   tts_mute: boolean
   auto_record: boolean
@@ -263,7 +268,8 @@ export interface AppUpdateStatus {
 
 /** Electron API ( preload ) */
 export interface ElectronAPI {
-  daemonToken: string
+  getDaemonToken?: () => string
+  daemonToken?: string
  /** */
   minimize: () => void
   maximize: () => void

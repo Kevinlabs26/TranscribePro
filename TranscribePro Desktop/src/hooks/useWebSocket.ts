@@ -8,10 +8,7 @@ import { useEffect, useRef, useCallback, useState } from 'react'
 import type { WSEvent } from '../types'
 import { DAEMON_PORT } from '../shared/constants'
 
-const wsUrl = () => {
-  const token = window.electronAPI?.daemonToken
-  return `ws://127.0.0.1:${DAEMON_PORT}/ws/stream`
-}
+const wsUrl = () => `ws://127.0.0.1:${DAEMON_PORT}/ws/stream`
 
 interface UseWebSocketOptions {
   /** Called after the WebSocket transitions to OPEN. */
@@ -80,7 +77,9 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
         if (!mountedRef.current) return
         setConnected(true)
         setRetryCount(0)
-        const token = window.electronAPI?.daemonToken
+        const token =
+          window.electronAPI?.getDaemonToken?.()
+          ?? (window.electronAPI as { daemonToken?: string } | undefined)?.daemonToken
         if (!token) {
           ws.close(1008, "Missing daemon authentication token")
           return

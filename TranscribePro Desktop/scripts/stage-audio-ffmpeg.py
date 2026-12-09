@@ -16,7 +16,7 @@ BUILD_RECIPE = ROOT / "scripts/build-audio-ffmpeg.sh"
 LIBRARIES = {"avcodec", "avdevice", "avfilter", "avformat", "avutil", "swresample", "swscale"}
 
 
-def main(source, source_archive, build, target=ROOT / ".runtime/audio-ffmpeg-release"):
+def main(source, source_archive, build, target=ROOT / ".runtime/audio-ffmpeg-runtime"):
     wheel = importlib.metadata.distribution("av")
     installed = Path(wheel.locate_file(""))
     replacements = {}
@@ -87,7 +87,16 @@ def main(source, source_archive, build, target=ROOT / ".runtime/audio-ffmpeg-rel
         )
         if target.exists():
             shutil.rmtree(target)
-        stage.rename(target)
+        # `Path.rename` between two directories on the same network share can
+        # fail with WinError 5 even when both names live in one parent: the SMB
+        # redirector refuses the directory rename while it still holds metadata
+        # for the source. Copying the finished stage and removing it is slower
+        # but works on local NTFS, SMB shares and cloud-synced folders alike.
+        try:
+            stage.rename(target)
+        except OSError:
+            shutil.copytree(stage, target)
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 if __name__ == "__main__":

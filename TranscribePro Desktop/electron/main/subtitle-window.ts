@@ -13,7 +13,6 @@ import { BrowserWindow, screen, app, type WebContents } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import { logger } from './logger'
-import { DAEMON_TOKEN } from './daemon'
 import { protectWindowNavigation } from './security'
 import type { Direction, FloatingSubtitle, FloatingSubtitles } from '../../src/types'
 
@@ -125,7 +124,6 @@ export class SubtitleWindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        additionalArguments: [`--transcribepro-daemon-token=${DAEMON_TOKEN}`],
       },
     })
     // Apply the saved bounds after creation to avoid the constructor's Windows DPI expansion.

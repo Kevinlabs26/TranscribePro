@@ -1,0 +1,206 @@
+"""Turn assembler, serverContent parser, and connection probe for Gemini Live."""
+
+import asyncio
+import base64
+from contextlib import suppress
+import json
+import uuid
+
+import websockets
+from websockets.exceptions import ConnectionClosed
+
+from core.diagnostics import redact_text
+from core.gemini_live_protocol import (
+    GEMINI_LIVE_WS_URL,
+    append_streaming_fragment,
+    build_setup_message,
+    is_voiced_pcm16,
+)
+
+_AUTH_REJECTION_CODES = {1008}
+
+
+class GeminiLiveError(RuntimeError):
+    """Structured error raised by Gemini Live WebSocket operations."""
+
+    def __init__(self, code: str, message: str):
+        self.code = code
+        super().__init__(redact_text(message))
+
+
+def is_auth_failure(detail: str, close_code: int | None = None) -> bool:
+    if close_code in _AUTH_REJECTION_CODES:
+        return True
+    lowered = detail.lower()
+    return any(token in lowered for token in ("401", "403", "api key", "permission", "unauthorized", "forbidden"))
+
+
+def default_ws_connect(api_key: str):
+    return websockets.connect(
+        GEMINI_LIVE_WS_URL,
+        additional_headers={"x-goog-api-key": api_key},
+        open_timeout=15,
+        ping_interval=20,
+        ping_timeout=20,
+        max_size=4 * 1024 * 1024,
+    )
+
+
+def decode_live_frame(raw_frame: str | bytes | bytearray) -> dict | None:
+    try:
+        text = raw_frame.decode("utf-8") if isinstance(raw_frame, (bytes, bytearray)) else raw_frame
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except (UnicodeDecodeError, ValueError):
+        return None
+
+
+async def test_gemini_live_connection(api_key: str, model: str, connect_fn=None) -> dict:
+    """Verify Gemini Live WebSocket handshake by awaiting setupComplete."""
+    trimmed_key = str(api_key or "").strip()
+    if not trimmed_key:
+        raise GeminiLiveError("auth", "Gemini API key is required.")
+    connector = connect_fn or default_ws_connect
+    try:
+        socket = await connector(trimmed_key)
+    except Exception as exc:
+        detail = redact_text(str(exc) or type(exc).__name__)
+        code = "auth" if is_auth_failure(detail) else "network"
+        raise GeminiLiveError(code, f"Gemini Live connection failed: {detail}") from exc
+
+    try:
+        await socket.send(json.dumps(build_setup_message(model, "en", "zh-Hans")))
+        async with asyncio.timeout(10.0):
+            async for raw_frame in socket:
+                payload = decode_live_frame(raw_frame)
+                if payload and "setupComplete" in payload:
+                    return {"status": "ok", "model": model}
+    except asyncio.TimeoutError as exc:
+        raise GeminiLiveError("network", "Gemini Live handshake timed out.") from exc
+    except ConnectionClosed as exc:
+        close_code = exc.rcvd.code if exc.rcvd is not None else None
+        close_reason = exc.rcvd.reason if exc.rcvd is not None else ""
+        detail = redact_text(close_reason or str(close_code or ""))
+        code = "auth" if is_auth_failure(detail, close_code) else "network"
+        raise GeminiLiveError(code, f"Gemini Live rejected connection ({close_code}): {detail}") from exc
+    finally:
+        with suppress(Exception):
+            await socket.close()
+
+    raise GeminiLiveError("protocol", "Gemini Live connection closed before setupComplete.")
+
+
+class GeminiLiveTurnAssembler:
+    """Tracks streaming transcription turns, 24 kHz audio tail, and idle finalization."""
+
+    def __init__(self, *, on_transcript=None, on_audio=None, on_interrupted=None, on_turn_closed=None):
+        self._on_transcript = on_transcript
+        self._on_audio = on_audio
+        self._on_interrupted = on_interrupted
+        self._on_turn_closed = on_turn_closed
+        self._active_turn: dict | None = None
+        self._voiced_tail_frames = 0
+        self._finalize_handle: asyncio.TimerHandle | None = None
+
+    def process_server_content(self, content: dict) -> None:
+        """Process one Gemini serverContent payload and emit transcript/audio callbacks."""
+        dirty = False
+        interim = content.get("interimInputTranscription")
+        if isinstance(interim, dict) and interim.get("text"):
+            turn = self.ensure_turn()
+            turn["interim_text"] = str(interim["text"])
+            dirty = True
+
+        input_tr = content.get("inputTranscription")
+        if isinstance(input_tr, dict) and input_tr.get("text"):
+            turn = self.ensure_turn()
+            turn["original_text"] = append_streaming_fragment(turn["original_text"], str(input_tr["text"]))
+            turn["interim_text"] = ""
+            dirty = True
+
+        output_tr = content.get("outputTranscription")
+        if isinstance(output_tr, dict) and output_tr.get("text"):
+            turn = self.ensure_turn()
+            turn["translated_text"] = append_streaming_fragment(turn["translated_text"], str(output_tr["text"]))
+            dirty = True
+
+        emitted_audio = self._dispatch_audio_parts(content.get("modelTurn"))
+        if content.get("interrupted"):
+            self._voiced_tail_frames = 0
+            if self._on_interrupted:
+                self._on_interrupted()
+
+        if (dirty or emitted_audio) and self._active_turn is not None:
+            if dirty and self._on_transcript:
+                self._on_transcript(dict(self._active_turn), False)
+            # Keep the active turn open while translated audio frames are still streaming.
+            self._reset_finalize_timer()
+        if content.get("turnComplete") or content.get("generationComplete"):
+            self.flush_turn()
+
+    def _dispatch_audio_parts(self, model_turn: object) -> bool:
+        if not isinstance(model_turn, dict):
+            return False
+        emitted = False
+        for part in model_turn.get("parts") or []:
+            if not isinstance(part, dict):
+                continue
+            inline = part.get("inlineData")
+            if not isinstance(inline, dict):
+                continue
+            mime = str(inline.get("mimeType") or "")
+            raw_b64 = inline.get("data")
+            if not mime.lower().startswith("audio/pcm") or not isinstance(raw_b64, str):
+                continue
+            pcm_bytes = base64.b64decode(raw_b64)
+            if is_voiced_pcm16(pcm_bytes):
+                self._voiced_tail_frames = 4
+                if self._on_audio:
+                    self._on_audio(pcm_bytes, self.ensure_turn()["turn_id"])
+                    emitted = True
+            elif self._voiced_tail_frames > 0:
+                self._voiced_tail_frames -= 1
+                if self._active_turn is not None and self._on_audio:
+                    self._on_audio(pcm_bytes, self._active_turn["turn_id"])
+                    emitted = True
+        return emitted
+
+    def ensure_turn(self) -> dict:
+        if self._active_turn is None:
+            self._active_turn = {
+                "turn_id": uuid.uuid4().hex,
+                "original_text": "",
+                "interim_text": "",
+                "translated_text": "",
+            }
+        return self._active_turn
+
+    def _reset_finalize_timer(self) -> None:
+        if self._finalize_handle is not None:
+            self._finalize_handle.cancel()
+        loop = asyncio.get_running_loop()
+        self._finalize_handle = loop.call_later(1.8, self.flush_turn)
+
+    def flush_turn(self) -> None:
+        """Finalize and emit any buffered partial transcript turn."""
+        if self._finalize_handle is not None:
+            self._finalize_handle.cancel()
+            self._finalize_handle = None
+        turn = self._active_turn
+        self._active_turn = None
+        if not turn:
+            return
+        turn_id = turn["turn_id"]
+        original = turn["original_text"].strip() or turn["interim_text"].strip()
+        translated = turn["translated_text"].strip()
+        if not original and not translated:
+            if self._on_turn_closed:
+                self._on_turn_closed(turn_id)
+            return
+        turn["original_text"] = original
+        turn["interim_text"] = ""
+        turn["translated_text"] = translated
+        if self._on_transcript:
+            self._on_transcript(turn, True)
+        if self._on_turn_closed:
+            self._on_turn_closed(turn_id)

@@ -169,3 +169,18 @@ def test_settings_page_hotkey_conversion_validates():
         "The applyHotkeysFromSettings call site must skip bindings "
         "where toElectron returns null."
     )
+
+
+def test_daemon_token_not_passed_in_renderer_argv():
+    main_source = _read(ELECTRON_DIR / "index.ts")
+    subtitle_source = _read(ELECTRON_DIR / "subtitle-window.ts")
+    preload_source = _read(REPO_ROOT / "electron" / "preload" / "index.ts")
+
+    assert "transcribepro-daemon-token" not in main_source
+    assert "transcribepro-daemon-token" not in subtitle_source
+    assert "process.argv" not in preload_source
+    assert "get-daemon-token" in main_source
+    assert "isTrustedWindowSender(event)" in main_source
+    assert "sendSync('get-daemon-token')" in preload_source
+    ready_block = main_source[main_source.index("app.whenReady()"):]
+    assert ready_block.find("setupIPC()") < ready_block.find("createMainWindow()")

@@ -37,11 +37,8 @@ class OpenAILLMEngine(MTEngine):
             endpoint = f"{base}/responses"
             payload = {
                 "model": model,
-                "input": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "temperature": 0.2,
+                "instructions": system_prompt,
+                "input": [{"role": "user", "content": user_prompt}],
                 "max_output_tokens": max_tokens,
             }
         elif api_format == "chat_completions":

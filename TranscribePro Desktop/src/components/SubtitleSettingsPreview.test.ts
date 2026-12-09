@@ -62,4 +62,16 @@ describe('Subtitle appearance preview', () => {
     expect(render('bilingual', '')).toContain(original)
     expect(render('source_only', translation)).toContain(original)
   })
+
+  it('adapts panel preview to light theme while keeping floating preview dark', () => {
+    const markup = renderToStaticMarkup(createElement(SubtitleSettingsPreview, {
+      settings: { subtitle_mode: 'bilingual', subtitle_color: '#ececec', subtitle_opacity: 0.8 },
+      theme: 'light',
+    }))
+    expect(markup).toContain('background:#f8fafc')
+    expect(markup).toContain('color:#0f172a')
+    expect(markup).toContain('color:#64748b')
+    expect(markup).toContain('rgba(0, 0, 0, 0.8)')
+    expect(markup).toContain('color:#ececec')
+  })
 })

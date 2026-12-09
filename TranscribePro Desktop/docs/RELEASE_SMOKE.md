@@ -2,6 +2,11 @@
 
 Use after every **BYO** installer (`dist:byo` / GitHub Release). Target: a clean Windows 10/11 x64 machine (or VM).
 
+> **Scope note (BYO only).** This build has no account, subscription or
+> checkout. Any mention of "Subscription", "Plan", or "Cloud checkout"
+> below appears inside dated historical entries that describe the build at
+> that time. Treat those as release history, not as current requirements.
+
 ## 0. Artifact
 
 - [ ] Installer filename includes version (e.g. `TranscribePro-Setup-1.0.x.exe`)

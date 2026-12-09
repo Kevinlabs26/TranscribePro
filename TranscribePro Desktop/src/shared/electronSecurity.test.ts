@@ -8,7 +8,14 @@ vi.mock('electron', () => ({
 }))
 
 import { app } from 'electron'
-import { isNetworkPath, isProjectDaemonProcess, isTrustedWindowSender, protectWindowNavigation } from '../../electron/main/security'
+import {
+  isNetworkPath,
+  isProjectDaemonProcess,
+  isSafeExternalUrl,
+  isSafeLocalDirectoryPath,
+  isTrustedWindowSender,
+  protectWindowNavigation,
+} from '../../electron/main/security'
 
 test('network directory guard blocks Windows forward, backward and mixed separators', () => {
   for (const target of ['//host/share', '\\\\host\\share', '\\/host/share', '/\\host/share', '\\\\?\\UNC\\host\\share']) {
@@ -62,4 +69,30 @@ test('navigation, redirects, webviews and child windows are blocked', () => {
     expect(preventDefault).toHaveBeenCalledOnce()
   }
   expect(popup()).toEqual({ action: 'deny' })
+})
+
+test('external URL validator allows http(s)/mailto cleanly and blocks malformed or unsafe schemes', () => {
+  expect(isSafeExternalUrl('https://github.com/example/repo')).toBe(true)
+  expect(isSafeExternalUrl('http://localhost:5175/docs')).toBe(true)
+  expect(isSafeExternalUrl('mailto:support@example.com', true)).toBe(true)
+
+  for (const blockedUrl of [
+    '',
+    'https:evil.example',
+    'https://user:pass@example.com/',
+    'javascript:alert(1)',
+    'file:///C:/Windows/System32/calc.exe',
+    'ms-msdt:/id',
+    'https://example.com/\r\nInjected',
+  ]) {
+    expect(isSafeExternalUrl(blockedUrl, true)).toBe(false)
+  }
+  expect(isSafeExternalUrl('mailto:support@example.com', false)).toBe(false)
+})
+
+test('local directory validator requires absolute non-UNC paths without control chars', () => {
+  expect(isSafeLocalDirectoryPath(path.resolve('exports'))).toBe(true)
+  for (const unsafePath of ['', 'relative/folder', '//host/share', '\\\\host\\share', 'C:\\exports\0bad']) {
+    expect(isSafeLocalDirectoryPath(unsafePath)).toBe(false)
+  }
 })

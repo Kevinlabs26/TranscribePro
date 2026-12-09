@@ -41,9 +41,9 @@ extraResources:
       - "!Lib/site-packages/av/**"
       - "!Lib/site-packages/av.libs/**"
       - "!Lib/site-packages/av-*.dist-info/**"
-  - from: .runtime/audio-ffmpeg-release/site-packages/
+  - from: .runtime/audio-ffmpeg-runtime/site-packages/
     to: python/Lib/site-packages/
-  - from: .runtime/audio-ffmpeg-release/licenses/
+  - from: .runtime/audio-ffmpeg-runtime/licenses/
     to: licenses/ffmpeg/
   - from: build/tray-icon.ico
     to: build/tray-icon.ico

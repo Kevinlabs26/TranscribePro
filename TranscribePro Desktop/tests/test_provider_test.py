@@ -173,3 +173,38 @@ def test_test_provider_model_probes_real_asr_endpoint(monkeypatch):
     assert resp.status_code == 200, resp.text
     assert resp.json()["tested"] == "asr"
     assert called == [("https://mock-provider/v1/audio/transcriptions", True, "whisper-large-v3-turbo", True)]
+
+
+def test_list_provider_models_returns_sorted_unique_ids():
+    client = _make_client()
+    with patch.object(httpx.AsyncClient, "get", new=_async_return(_mock_models_response([
+        {"id": "gpt-5"},
+        {"id": "claude-sonnet-4"},
+        {"id": "gpt-5"},
+        {"id": ""},
+    ]))):
+        resp = client.post("/api/providers/models", json={"profile_id": "prof-test"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"models": ["claude-sonnet-4", "gpt-5"]}
+
+
+def test_list_provider_models_rejects_empty_and_non_loopback_http():
+    from config import settings
+
+    client = _make_client()
+    settings.provider_profiles[0]["base_url"] = ""
+    empty_resp = client.post("/api/providers/models", json={"profile_id": "prof-test"})
+    assert empty_resp.status_code == 422
+
+    settings.provider_profiles[0]["base_url"] = "http://192.168.1.50:8317/v1"
+    unsafe_resp = client.post("/api/providers/models", json={"profile_id": "prof-test"})
+    assert unsafe_resp.status_code == 502
+    assert "API Base URL" in unsafe_resp.json()["error"]
+
+
+def test_list_provider_models_returns_502_when_unreachable():
+    client = _make_client()
+    with patch.object(httpx.AsyncClient, "get", side_effect=httpx.ConnectError("refused")):
+        resp = client.post("/api/providers/models", json={"profile_id": "prof-test"})
+    assert resp.status_code == 502
+    assert "refused" in resp.json()["error"]

@@ -32,7 +32,7 @@ class TranslationCache:
     def _make_key(self, text, source_lang, target_lang):
         import hashlib
         content = f"{text}:{source_lang}:{target_lang}"
-        return hashlib.md5(content.encode()).hexdigest()
+        return hashlib.sha256(content.encode()).hexdigest()
 
     def get(self, text, source_lang, target_lang):
         key = self._make_key(text, source_lang, target_lang)

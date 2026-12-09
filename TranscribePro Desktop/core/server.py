@@ -1,7 +1,7 @@
 """
 TranscribePro - Backend API & WebSocket daemon
 """
-import asyncio, json, os, re
+import asyncio, json, os, re, secrets
 import httpx
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -166,7 +166,7 @@ app.add_middleware(CORSMiddleware,
     # Packaged renderer uses file:// (reported as null by some Chromium
     # versions); development uses only the fixed Vite port.
     allow_origins=["app://.", "file://", "null"],
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):5175",
+    allow_origin_regex=r"^http://(localhost|127\.0\.0\.1):5175$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-TranscribePro-Token"],
@@ -180,8 +180,8 @@ async def require_daemon_token(request: Request, call_next):
     if not DAEMON_TOKEN:
         logger.error("Daemon request rejected because TRANSCRIBEPRO_DAEMON_TOKEN is not configured")
         return JSONResponse(status_code=503, content={"error": "Daemon authentication is not configured"})
-    if (
-            request.headers.get("X-TranscribePro-Token") != DAEMON_TOKEN):
+    provided_token = request.headers.get("X-TranscribePro-Token") or ""
+    if not secrets.compare_digest(provided_token, DAEMON_TOKEN):
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
     return await call_next(request)
 
@@ -449,6 +449,21 @@ async def provider_connectivity():
                     "message": redact_text(f"Connection failed: {exc}")[:200],
                 })
 
+    if settings.live_speech_mode == "gemini_live" and not settings.offline_mode:
+        from core.gemini_live_protocol import resolve_gemini_api_key
+        gemini_key = resolve_gemini_api_key(settings)
+        checks.append({
+            "id": "gemini_live",
+            "ok": bool(gemini_key),
+            "status_code": 200 if gemini_key else 0,
+            "code": None if gemini_key else "provider_config",
+            "message": (
+                f"Gemini Live ready ({settings.gemini_live_model})"
+                if gemini_key
+                else "Gemini Live mode requires a Google Gemini provider profile with an API key."
+            ),
+        })
+
     ok = all(item.get("ok") for item in checks) if checks else False
     primary = next((item for item in checks if not item.get("ok")), None)
     return {
@@ -479,6 +494,78 @@ async def test_provider(d: dict):
         from core.errors import format_http_error
         return JSONResponse(status_code=502, content={"error": format_http_error("Provider", response, "test")})
     return {"status": "ok"}
+
+
+@app.post("/api/providers/models")
+async def list_provider_models(d: dict):
+    """Fetch available model IDs exposed by a configured provider profile."""
+    from core.provider_models import fetch_provider_models
+
+    profile = settings.get_provider_profile(str(d.get("profile_id", "")))
+    if not str(profile.get("base_url", "")).strip():
+        return JSONResponse(status_code=422, content={"error": "A Base URL is required."})
+    try:
+        discovered_models = await fetch_provider_models(profile)
+    except Exception as exc:
+        return JSONResponse(status_code=502, content={"error": redact_text(str(exc))})
+    return {"models": discovered_models}
+
+
+@app.get("/api/gemini-live/readiness")
+def gemini_live_readiness():
+    """Explain whether Gemini Live will actually be used for the next session.
+
+    ``settings.live_speech_mode`` alone does not decide it: offline mode,
+    transcribe-only capture and text-only send all bypass Gemini Live, and a
+    session without a resolvable Google API key silently falls back to the
+    standard pipeline. Returning the decision plus the reason lets the UI warn
+    before the user starts a meeting instead of after it produced no
+    translation.
+    """
+    from core.gemini_live_protocol import GEMINI_LIVE_MODELS, resolve_gemini_api_key
+
+    mode = getattr(settings, "live_speech_mode", "pipeline")
+    requested_model = str(getattr(settings, "gemini_live_model", "") or "")
+    model = requested_model if requested_model in GEMINI_LIVE_MODELS else GEMINI_LIVE_MODELS[0]
+
+    blockers: list[str] = []
+    if mode != "gemini_live":
+        blockers.append("mode_is_pipeline")
+    if getattr(settings, "offline_mode", False):
+        blockers.append("offline_mode")
+    if not resolve_gemini_api_key(settings, str(getattr(settings, "gemini_live_provider_profile", "") or "")):
+        blockers.append("missing_api_key")
+
+    return {
+        "mode": mode,
+        "active": not blockers,
+        "blockers": blockers,
+        "model": model,
+        "model_recognized": requested_model in GEMINI_LIVE_MODELS,
+        "requested_model": requested_model,
+        "known_models": list(GEMINI_LIVE_MODELS),
+    }
+
+
+@app.post("/api/gemini-live/test")
+async def test_gemini_live(d: dict):
+    """Verify Google Gemini Live WebSocket handshake using configured credentials."""
+    from core.gemini_live_turn import GeminiLiveError, test_gemini_live_connection
+    from core.gemini_live_protocol import GEMINI_LIVE_MODELS, resolve_gemini_api_key
+
+    profile_id = str(d.get("profile_id") or "")
+    requested_model = str(d.get("model") or settings.gemini_live_model or GEMINI_LIVE_MODELS[0])
+    model = requested_model if requested_model in GEMINI_LIVE_MODELS else GEMINI_LIVE_MODELS[0]
+    api_key = resolve_gemini_api_key(settings, profile_id)
+    if not api_key:
+        return JSONResponse(
+            status_code=422,
+            content={"error": "Add a Google Gemini provider profile with an API key first."},
+        )
+    try:
+        return await test_gemini_live_connection(api_key, model)
+    except GeminiLiveError as exc:
+        return JSONResponse(status_code=502, content={"error": redact_text(str(exc))})
 
 
 @app.post("/api/providers/test-model")
@@ -615,7 +702,15 @@ async def setup_check():
 
     local_mt = settings.offline_mode or settings.mt_engine == "local_ollama"
     try:
-        if local_mt:
+        if settings.live_speech_mode == "gemini_live" and not settings.offline_mode:
+            from core.gemini_live_turn import test_gemini_live_connection
+            from core.gemini_live_protocol import resolve_gemini_api_key
+
+            gemini_key = resolve_gemini_api_key(settings)
+            if not gemini_key:
+                raise RuntimeError("Add a Google Gemini provider profile with an API key first.")
+            await test_gemini_live_connection(gemini_key, settings.gemini_live_model)
+        elif local_mt:
             # Use inference directly: /api/tags alone cannot prove the model works.
             base = (settings.ollama_base_url or "http://localhost:11434").rstrip("/")
             base = provider_url(base).rstrip("/")
@@ -1209,7 +1304,9 @@ async def scene_export(d: dict):
     filename = f"transcribepro-{scene_id}-{stamp}.zip"
     headers = {}
     if ai_error:
-        headers["X-TranscribePro-AI-Error"] = ai_error[:200]
+        sanitized_ai_error = re.sub(r"[\r\n]+", " ", ai_error).strip()[:200]
+        if sanitized_ai_error:
+            headers["X-TranscribePro-AI-Error"] = sanitized_ai_error
     return FileResponse(
         t.name,
         media_type="application/zip",
@@ -1305,6 +1402,27 @@ def export_glossary(fmt: str = "csv"):
     )
 
 
+_MAX_GLOSSARY_IMPORT_BYTES = 5 * 1024 * 1024
+_ALLOWED_GLOSSARY_EXTENSIONS = {".csv", ".json"}
+
+
+def _read_glossary_import_file(raw_path: str, fmt: str) -> tuple[str, str]:
+    """Validate and read a local CSV/JSON glossary file safely."""
+    cleaned_path = str(raw_path or "").strip()
+    if not cleaned_path or cleaned_path.startswith(("\\\\", "//")):
+        raise ValueError("Provide a valid local .csv or .json glossary file.")
+    glossary_file = Path(cleaned_path)
+    if glossary_file.is_symlink() or not glossary_file.is_file():
+        raise FileNotFoundError("Provide content or an existing local glossary file.")
+    suffix = glossary_file.suffix.lower()
+    if suffix not in _ALLOWED_GLOSSARY_EXTENSIONS:
+        raise ValueError("Only .csv and .json glossary files are supported.")
+    if glossary_file.stat().st_size > _MAX_GLOSSARY_IMPORT_BYTES:
+        raise ValueError("Glossary file exceeds the 5 MB size limit.")
+    resolved_fmt = ("json" if suffix == ".json" else "csv") if fmt == "auto" else fmt
+    return glossary_file.read_text(encoding="utf-8"), resolved_fmt
+
+
 @app.post("/api/glossary/import")
 def import_glossary(d: dict):
     """Import glossary from file path (legacy) or inline content.
@@ -1320,15 +1438,14 @@ def import_glossary(d: dict):
     fmt = str((d or {}).get("format") or "auto").lower()
     content = (d or {}).get("content")
     if content is None:
-        fp = Path(str((d or {}).get("file_path") or ""))
-        if not fp.exists():
-            return JSONResponse(content={"error": "Provide content or an existing file_path"}, status_code=404)
         try:
-            content = fp.read_text(encoding="utf-8")
+            content, fmt = _read_glossary_import_file(str((d or {}).get("file_path") or ""), fmt)
+        except FileNotFoundError:
+            return JSONResponse(content={"error": "Provide content or an existing file_path"}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse(content={"error": str(exc)}, status_code=400)
         except Exception as exc:
-            return JSONResponse(content={"error": f"Cannot read file: {exc}"}, status_code=400)
-        if fmt == "auto":
-            fmt = "json" if fp.suffix.lower() == ".json" else "csv"
+            return JSONResponse(content={"error": f"Cannot read file: {redact_text(str(exc))[:200]}"}, status_code=400)
     try:
         result = glossary_manager.import_from_text(str(content), fmt=fmt, mode=mode)
     except Exception as exc:
@@ -1497,6 +1614,15 @@ async def test_tts_output(d: dict):
         await asyncio.to_thread(playback.check_device)
         if settings.tts_mute or settings.tts_volume <= 0:
             return JSONResponse({"error": "Voice output is muted."}, status_code=409)
+        if settings.live_speech_mode == "gemini_live" and not settings.offline_mode:
+            from core.gemini_live_protocol import GEMINI_LIVE_OUTPUT_RATE, build_output_test_tone_pcm
+
+            async def tone_stream():
+                yield build_output_test_tone_pcm(GEMINI_LIVE_OUTPUT_RATE)
+
+            if not await playback.play_pcm_async(tone_stream(), GEMINI_LIVE_OUTPUT_RATE):
+                return JSONResponse({"error": "Voice output is muted."}, status_code=409)
+            return {"status": "ok"}
         engine = settings.tts_engine
         sample = "1, 2, 3."
         if engine == "google":
@@ -1764,7 +1890,7 @@ async def shutdown():
 async def ws_stream(ws: WebSocket):
     origin = ws.headers.get("origin", "")
     origin_ok = origin in ("", "null", "file://", "app://.") or bool(
-        re.fullmatch(r"http://(localhost|127\.0\.0\.1):\d+", origin))
+        re.fullmatch(r"^http://(localhost|127\.0\.0\.1):5175$", origin))
     if not DAEMON_TOKEN or not origin_ok:
         await ws.close(code=1008)
         return
@@ -1772,8 +1898,13 @@ async def ws_stream(ws: WebSocket):
     try:
         auth_raw = await asyncio.wait_for(ws.receive_text(), timeout=5)
         auth_msg = json.loads(auth_raw)
-        if (not isinstance(auth_msg, dict) or auth_msg.get("type") != "auth" or
-                auth_msg.get("token") != DAEMON_TOKEN):
+        ws_token = auth_msg.get("token") if isinstance(auth_msg, dict) else None
+        if (
+            not isinstance(auth_msg, dict)
+            or auth_msg.get("type") != "auth"
+            or not isinstance(ws_token, str)
+            or not secrets.compare_digest(ws_token, DAEMON_TOKEN)
+        ):
             await ws.close(code=1008)
             return
     except (asyncio.TimeoutError, WebSocketDisconnect, json.JSONDecodeError, TypeError):

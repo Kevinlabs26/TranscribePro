@@ -728,6 +728,15 @@ class AudioTranslationPipeline:
                 }
             translation_manager.emit("error", payload)
 
+def _use_gemini_live(*, transcribe_only=False, text_only=False) -> bool:
+    return (
+        settings.live_speech_mode == "gemini_live"
+        and not settings.offline_mode
+        and not transcribe_only
+        and not text_only
+    )
+
+
 class TranslationManager:
     def __init__(self):
         self.receive_pipeline = None
@@ -748,13 +757,23 @@ class TranslationManager:
 
     async def start_receive(self, source_lang="en", target_lang="zh", device_id=None, process_id=None, **kw):
         await self.stop_receive()
-        pipeline = AudioTranslationPipeline(
-            PipelineDirection.RECEIVE,
-            source_lang,
-            target_lang,
-            device_id,
-            process_id=process_id,
-        )
+        if _use_gemini_live():
+            from core.gemini_live_pipeline import GeminiLivePipeline
+            pipeline = GeminiLivePipeline(
+                PipelineDirection.RECEIVE,
+                source_lang,
+                target_lang,
+                device_id,
+                process_id=process_id,
+            )
+        else:
+            pipeline = AudioTranslationPipeline(
+                PipelineDirection.RECEIVE,
+                source_lang,
+                target_lang,
+                device_id,
+                process_id=process_id,
+            )
         try:
             pipeline.start()
         except Exception as primary_exc:
@@ -781,10 +800,17 @@ class TranslationManager:
             )
 
     async def _start_send_pipeline(self, source_lang, target_lang, device_id, output_device, transcribe_only, *, text_only=False):
-        pipeline = AudioTranslationPipeline(
-            PipelineDirection.SEND, source_lang, target_lang, device_id, output_device,
-            transcribe_only=transcribe_only, text_only=text_only, sentence_ids=self._send_sentence_ids,
-        )
+        if _use_gemini_live(transcribe_only=transcribe_only, text_only=text_only):
+            from core.gemini_live_pipeline import GeminiLivePipeline
+            pipeline = GeminiLivePipeline(
+                PipelineDirection.SEND, source_lang, target_lang, device_id, output_device,
+                sentence_ids=self._send_sentence_ids,
+            )
+        else:
+            pipeline = AudioTranslationPipeline(
+                PipelineDirection.SEND, source_lang, target_lang, device_id, output_device,
+                transcribe_only=transcribe_only, text_only=text_only, sentence_ids=self._send_sentence_ids,
+            )
         try:
             pipeline.start()
         except Exception:
