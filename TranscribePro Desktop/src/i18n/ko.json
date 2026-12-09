@@ -117,7 +117,7 @@
   "console.playback": "재생 장치",
   "console.speech_cancel": "지금 재생 중지",
   "console.typed_toggle": "메시지 입력",
-  "console.typed_placeholder": "상대방에게 들려줄 내용을 입력하세요",
+  "console.typed_placeholder": "상대방에게 들려줄 내용을 입력하세요 (Enter 전송, Shift+Enter 줄바꿈)",
   "console.typed_send": "번역하여 재생",
   "console.typed_submitting": "전송 중…",
   "console.typed_queued": "대기열에 추가됨",

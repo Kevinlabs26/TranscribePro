@@ -23,6 +23,7 @@ import { ToastStack, type ToastItem } from '../components/Toast'
 import { OutputVolumeControl } from '../components/OutputVolumeControl'
 import { classifyError, isRecoveredByTranslation } from '../shared/errorMap'
 import { countRealSubtitles, resolveResumeActionMode, type ResumableSession } from '../shared/sessionResume'
+import { shouldSubmitTypedSpeechKey } from '../shared/typedSpeechKey'
 
 interface ConsolePageProps {
   streamType: Direction
@@ -1134,8 +1135,14 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
                 setTypedAccepted(false)
               }}
               onKeyDown={event => {
-                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)
-                  && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                if (shouldSubmitTypedSpeechKey({
+                  key: event.key,
+                  shiftKey: event.shiftKey,
+                  altKey: event.altKey,
+                  repeat: event.repeat,
+                  isComposing: event.nativeEvent.isComposing,
+                  keyCode: event.nativeEvent.keyCode,
+                })) {
                   event.preventDefault()
                   void submitTyped()
                 }

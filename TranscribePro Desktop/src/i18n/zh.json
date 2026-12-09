@@ -108,7 +108,7 @@
   "console.playback": "播放设备",
   "console.speech_cancel": "立即停止播报",
   "console.typed_toggle": "打字播报",
-  "console.typed_placeholder": "输入要让对方听到的内容",
+  "console.typed_placeholder": "输入要让对方听到的内容（Enter 发送，Shift+Enter 换行）",
   "console.typed_send": "翻译并播报",
   "console.typed_submitting": "正在提交…",
   "console.typed_queued": "已加入处理队列",

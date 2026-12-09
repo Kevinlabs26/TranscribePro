@@ -119,7 +119,7 @@
   "console.playback": "Dispositivo de reproducción",
   "console.speech_cancel": "Detener la reproducción ahora",
   "console.typed_toggle": "Escribir un mensaje",
-  "console.typed_placeholder": "Escribe lo que quieres que oiga la otra persona",
+  "console.typed_placeholder": "Escribe lo que quieres que oiga la otra persona (Enter: enviar, Shift+Enter: salto de línea)",
   "console.typed_send": "Traducir y reproducir",
   "console.typed_submitting": "Enviando…",
   "console.typed_queued": "Añadido a la cola",

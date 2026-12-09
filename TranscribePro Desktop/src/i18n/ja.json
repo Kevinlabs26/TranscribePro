@@ -117,7 +117,7 @@
   "console.playback": "再生デバイス",
   "console.speech_cancel": "今すぐ再生を停止",
   "console.typed_toggle": "メッセージを入力",
-  "console.typed_placeholder": "相手に聞かせたい内容を入力",
+  "console.typed_placeholder": "相手に聞かせたい内容を入力（Enter で送信、Shift+Enter で改行）",
   "console.typed_send": "翻訳して再生",
   "console.typed_submitting": "送信中…",
   "console.typed_queued": "キューに追加しました",

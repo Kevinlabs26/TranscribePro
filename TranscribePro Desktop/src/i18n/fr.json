@@ -117,7 +117,7 @@
   "console.playback": "Appareil de lecture",
   "console.speech_cancel": "Arrêter la lecture maintenant",
   "console.typed_toggle": "Saisir un message",
-  "console.typed_placeholder": "Saisissez ce que votre interlocuteur doit entendre",
+  "console.typed_placeholder": "Saisissez ce que votre interlocuteur doit entendre (Entrée : envoyer, Maj+Entrée : ligne)",
   "console.typed_send": "Traduire et lire",
   "console.typed_submitting": "Envoi…",
   "console.typed_queued": "Ajouté à la file d’attente",

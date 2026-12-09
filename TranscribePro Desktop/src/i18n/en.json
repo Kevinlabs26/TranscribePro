@@ -117,7 +117,7 @@
   "console.playback": "Playback device",
   "console.speech_cancel": "Stop playback now",
   "console.typed_toggle": "Type a message",
-  "console.typed_placeholder": "Type what you want the other person to hear",
+  "console.typed_placeholder": "Type what you want the other person to hear (Enter to send, Shift+Enter for newline)",
   "console.typed_send": "Translate and play",
   "console.typed_submitting": "Submitting…",
   "console.typed_queued": "Added to the queue",
