@@ -502,6 +502,17 @@ export const api = {
       method: 'DELETE',
     }),
 
+  deleteGlossaryTermsBatch: (indices: number[]) =>
+    request<{ status: string; deleted: number }>('/api/glossary/batch-delete', {
+      method: 'POST',
+      body: JSON.stringify({ indices }),
+    }),
+
+  clearGlossary: () =>
+    request<{ status: string; deleted: number }>('/api/glossary', {
+      method: 'DELETE',
+    }),
+
  /** */
   importGlossary: (filePath: string) =>
     request<{ status: string; imported: number }>('/api/glossary/import', {

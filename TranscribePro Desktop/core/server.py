@@ -1395,6 +1395,23 @@ def del_glossary(i: int):
     return {"status": "ok" if glossary_manager.delete_term(i) else "error"}
 
 
+@app.post("/api/glossary/batch-delete")
+def batch_delete_glossary(d: dict):
+    from core.glossary import glossary_manager
+    indices = d.get("indices") if isinstance(d, dict) else None
+    if not isinstance(indices, list):
+        return JSONResponse(status_code=422, content={"error": "indices must be a list"})
+    deleted = glossary_manager.delete_terms_batch(indices)
+    return {"status": "ok", "deleted": deleted}
+
+
+@app.delete("/api/glossary")
+def clear_glossary():
+    from core.glossary import glossary_manager
+    deleted = glossary_manager.clear_terms()
+    return {"status": "ok", "deleted": deleted}
+
+
 @app.get("/api/glossary/export")
 def export_glossary(fmt: str = "csv"):
     from core.glossary import glossary_manager

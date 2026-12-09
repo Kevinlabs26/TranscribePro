@@ -19,8 +19,10 @@ interface GlossaryTermRowProps {
   realIdx: number
   isEditing: boolean
   editForm: GlossaryTerm
+  selected: boolean
   langOptions: LangOption[]
   t: (key: string, fallback?: string) => string
+  onToggleSelect: (index: number) => void
   onChangeEditForm: (next: GlossaryTerm) => void
   onSaveEdit: (index: number) => void
   onCancelEdit: () => void
@@ -34,8 +36,10 @@ export const GlossaryTermRow: React.FC<GlossaryTermRowProps> = ({
   realIdx,
   isEditing,
   editForm,
+  selected,
   langOptions,
   t,
+  onToggleSelect,
   onChangeEditForm,
   onSaveEdit,
   onCancelEdit,
@@ -76,6 +80,13 @@ export const GlossaryTermRow: React.FC<GlossaryTermRowProps> = ({
       ) : (
         <div className="hp-group-header">
           <div className="hp-group-left">
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={() => onToggleSelect(realIdx)}
+              aria-label={t('glossary.select_term', 'Select term')}
+              style={{ marginRight: 8, cursor: 'pointer' }}
+            />
             <span className="hp-group-icon" style={{ display: 'flex', alignItems: 'center', color: 'var(--accent)' }}>
               <BookIcon size={15} />
             </span>

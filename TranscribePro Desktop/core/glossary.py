@@ -226,6 +226,30 @@ class GlossaryManager:
             self._commit(self.terms[:i] + self.terms[i + 1:])
             return True
 
+    def delete_terms_batch(self, indices) -> int:
+        """Delete multiple glossary entries by index in one atomic write."""
+        with self._write_lock:
+            total = len(self.terms)
+            valid_indices = {
+                idx for idx in (indices or [])
+                if isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < total
+            }
+            if not valid_indices:
+                return 0
+            remaining = [term for pos, term in enumerate(self.terms) if pos not in valid_indices]
+            deleted = total - len(remaining)
+            if deleted:
+                self._commit(remaining)
+            return deleted
+
+    def clear_terms(self) -> int:
+        """Remove all entries from the glossary."""
+        with self._write_lock:
+            deleted = len(self.terms)
+            if deleted:
+                self._commit([])
+            return deleted
+
     def update_term(self, i, t):
         term = _norm_term(t)
         if term is None:

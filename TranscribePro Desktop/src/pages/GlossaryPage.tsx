@@ -7,6 +7,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { api } from '../api/client'
 import { SearchEmptyIcon, SearchIcon, CloseIcon, BookEmptyIcon } from '../components/Icons'
+import { GlossaryBatchBar } from '../components/GlossaryBatchBar'
 import { GlossaryTermRow, type GlossaryTerm } from '../components/GlossaryTermRow'
 import { EmptyState } from '../components/EmptyState'
 import { useTranslation } from '../i18n'
@@ -33,6 +34,7 @@ export const GlossaryPage: React.FC = () => {
   // green, including errors, which made "Add error: ..." look like a
   // success notification).
   const [messageKind, setMessageKind] = useState<'ok' | 'err' | 'info'>('ok')
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set())
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -42,6 +44,7 @@ export const GlossaryPage: React.FC = () => {
     } catch {
       setTerms([])
     }
+    setSelectedIndices(new Set())
     setLoading(false)
   }, [])
 
@@ -52,6 +55,78 @@ export const GlossaryPage: React.FC = () => {
     const kw = search.toLowerCase()
     return t.source.toLowerCase().includes(kw) || t.target.toLowerCase().includes(kw)
   })
+  const filteredIndices = filtered.map((item) => terms.indexOf(item))
+  const allFilteredSelected = filteredIndices.length > 0 && filteredIndices.every((idx) => selectedIndices.has(idx))
+
+  const handleToggleSelect = (index: number) => {
+    setSelectedIndices((prev) => {
+      const next = new Set(prev)
+      if (next.has(index)) next.delete(index)
+      else next.add(index)
+      return next
+    })
+  }
+
+  const handleToggleSelectAll = () => {
+    setSelectedIndices((prev) => {
+      const next = new Set(prev)
+      if (allFilteredSelected) {
+        filteredIndices.forEach((idx) => next.delete(idx))
+      } else {
+        filteredIndices.forEach((idx) => next.add(idx))
+      }
+      return next
+    })
+  }
+
+  const handleBatchDelete = async () => {
+    if (selectedIndices.size === 0) return
+    const count = selectedIndices.size
+    const ok = await confirm({
+      title: t('glossary.confirm_batch_delete_title', 'Delete selected terms'),
+      message: t('glossary.confirm_batch_delete', 'Delete {n} selected terms?', { n: count }),
+      danger: true,
+      confirmLabel: t('common.delete', 'Delete'),
+    })
+    if (!ok) return
+    try {
+      const res = await api.deleteGlossaryTermsBatch([...selectedIndices])
+      const label = t('glossary.msg_batch_deleted', 'Deleted {n} terms', { n: res.deleted })
+      toast(label, 'success')
+      setMessage(label)
+      setMessageKind('ok')
+      load()
+    } catch (e: any) {
+      toast(t('glossary.msg_delete_error', 'Delete error: {msg}', { msg: e.message }), 'error')
+      setMessage(t('glossary.msg_delete_error', 'Delete error: {msg}', { msg: e.message }))
+      setMessageKind('err')
+    }
+    setTimeout(() => setMessage(''), 2000)
+  }
+
+  const handleClearAll = async () => {
+    if (terms.length === 0) return
+    const ok = await confirm({
+      title: t('glossary.confirm_clear_all_title', 'Clear all terms'),
+      message: t('glossary.confirm_clear_all', 'Remove all {n} terms? This cannot be undone.', { n: terms.length }),
+      danger: true,
+      confirmLabel: t('glossary.clear_all', 'Clear all'),
+    })
+    if (!ok) return
+    try {
+      await api.clearGlossary()
+      const label = t('glossary.msg_cleared', 'All terms cleared')
+      toast(label, 'success')
+      setMessage(label)
+      setMessageKind('ok')
+      load()
+    } catch (e: any) {
+      toast(t('glossary.msg_delete_error', 'Delete error: {msg}', { msg: e.message }), 'error')
+      setMessage(t('glossary.msg_delete_error', 'Delete error: {msg}', { msg: e.message }))
+      setMessageKind('err')
+    }
+    setTimeout(() => setMessage(''), 2000)
+  }
 
   const handleAdd = async () => {
     if (!newForm.source.trim() || !newForm.target.trim()) return
@@ -361,6 +436,16 @@ export const GlossaryPage: React.FC = () => {
         </div>
       )}
 
+      <GlossaryBatchBar
+        totalCount={terms.length}
+        selectedCount={selectedIndices.size}
+        allFilteredSelected={allFilteredSelected}
+        onToggleSelectAll={handleToggleSelectAll}
+        onBatchDelete={() => void handleBatchDelete()}
+        onClearAll={() => void handleClearAll()}
+        t={t}
+      />
+
       {/* Term List */}
       {filtered.length === 0 ? (
         <EmptyState
@@ -386,8 +471,10 @@ export const GlossaryPage: React.FC = () => {
                 realIdx={realIdx}
                 isEditing={editingIndex === realIdx}
                 editForm={editForm}
+                selected={selectedIndices.has(realIdx)}
                 langOptions={LANG_OPTIONS}
                 t={t}
+                onToggleSelect={handleToggleSelect}
                 onChangeEditForm={setEditForm}
                 onSaveEdit={handleEdit}
                 onCancelEdit={() => setEditingIndex(null)}
