@@ -433,7 +433,7 @@ export const api = {
 
  /** */
   getGlossary: () =>
-    request<{ source: string; target: string; sourceLang: string; targetLang: string }[]>('/api/glossary'),
+    request<{ source: string; target: string; sourceLang: string; targetLang: string; bidirectional?: boolean }[]>('/api/glossary'),
 
   /** Source/target phrases for live subtitle highlighting */
   getGlossaryPhrases: () =>
@@ -449,13 +449,13 @@ export const api = {
   },
 
   /** Add */
-  addGlossaryTerm: (term: { source: string; target: string; sourceLang?: string; targetLang?: string }) =>
+  addGlossaryTerm: (term: { source: string; target: string; sourceLang?: string; targetLang?: string; bidirectional?: boolean }) =>
     request<{ status: string }>('/api/glossary', {
       method: 'POST',
       body: JSON.stringify(term),
     }),
 
-  addGlossaryTermsBatch: (terms: { source: string; target: string; sourceLang?: string; targetLang?: string }[]) =>
+  addGlossaryTermsBatch: (terms: { source: string; target: string; sourceLang?: string; targetLang?: string; bidirectional?: boolean }[]) =>
     request<{ status: string; added: number; skipped: number }>('/api/glossary/batch', {
       method: 'POST',
       body: JSON.stringify({ terms }),
@@ -481,10 +481,19 @@ export const api = {
     }),
 
  /** */
-  updateGlossaryTerm: (index: number, term: { source: string; target: string; sourceLang?: string; targetLang?: string }) =>
+  updateGlossaryTerm: (
+    index: number,
+    term: { source: string; target: string; sourceLang?: string; targetLang?: string; bidirectional?: boolean },
+  ) =>
     request<{ status: string }>(`/api/glossary/${index}`, {
       method: 'PUT',
       body: JSON.stringify(term),
+    }),
+
+  setAllGlossaryBidirectional: (bidirectional: boolean) =>
+    request<{ status: string; updated: number; bidirectional: boolean }>('/api/glossary/bidirectional', {
+      method: 'PUT',
+      body: JSON.stringify({ bidirectional }),
     }),
 
  /** Delete */
@@ -569,7 +578,7 @@ export const api = {
   /** Import glossary from file content (CSV / JSON / source=target lines) */
   importGlossaryContent: (
     content: string,
-    options?: { format?: 'auto' | 'csv' | 'json'; mode?: 'skip' | 'merge' | 'replace' },
+    options?: { format?: 'auto' | 'csv' | 'json'; mode?: 'skip' | 'merge' | 'replace'; default_bidirectional?: boolean },
   ) =>
     request<{
       status: string
@@ -586,6 +595,7 @@ export const api = {
         content,
         format: options?.format || 'auto',
         mode: options?.mode || 'skip',
+        default_bidirectional: Boolean(options?.default_bidirectional),
       }),
     }),
 

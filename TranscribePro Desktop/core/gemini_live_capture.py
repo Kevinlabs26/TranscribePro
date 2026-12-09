@@ -11,14 +11,15 @@ from config import settings
 from core.audio_capture import MAC_AUDIO, MAC_RECEIVE_DEVICE
 from core.diagnostics import redact_text
 from core.gemini_live_protocol import GEMINI_LIVE_INPUT_RATE
-from core.glossary import glossary_manager
 from core.scenes import get_scene, normalize_scene
 from core.session_resume import resolve_resumed_session
 
 
 def build_gemini_glossary_prompt(source_lang: str, target_lang: str) -> str:
     """Format active glossary terms for the Gemini Live system instruction."""
-    terms = glossary_manager._language_terms(source_lang, target_lang)
+    from core.glossary import glossary_manager
+
+    terms = glossary_manager.get_terms(source_lang, target_lang)
     return glossary_manager.format_prompt(terms)
 
 

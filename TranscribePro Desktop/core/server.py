@@ -1375,6 +1375,14 @@ def term_candidates(d: dict):
     }
 
 
+@app.put("/api/glossary/bidirectional")
+def set_all_glossary_bidirectional(d: dict):
+    from core.glossary import glossary_manager
+    enabled = bool((d or {}).get("bidirectional", True))
+    updated = glossary_manager.set_all_bidirectional(enabled)
+    return {"status": "ok", "updated": updated, "bidirectional": enabled}
+
+
 @app.put("/api/glossary/{i}")
 def update_glossary(i: int, d: dict):
     from core.glossary import glossary_manager
@@ -1441,6 +1449,7 @@ def import_glossary(d: dict):
 
     mode = str((d or {}).get("mode") or "skip").lower()
     fmt = str((d or {}).get("format") or "auto").lower()
+    default_bidirectional = bool((d or {}).get("default_bidirectional", False))
     content = (d or {}).get("content")
     if content is None:
         try:
@@ -1452,7 +1461,12 @@ def import_glossary(d: dict):
         except Exception as exc:
             return JSONResponse(content={"error": f"Cannot read file: {redact_text(str(exc))[:200]}"}, status_code=400)
     try:
-        result = glossary_manager.import_from_text(str(content), fmt=fmt, mode=mode)
+        if default_bidirectional:
+            result = glossary_manager.import_from_text(
+                str(content), fmt=fmt, mode=mode, default_bidirectional=True,
+            )
+        else:
+            result = glossary_manager.import_from_text(str(content), fmt=fmt, mode=mode)
     except Exception as exc:
         return JSONResponse(content={"error": redact_text(str(exc))[:300]}, status_code=422)
     return {

@@ -6,18 +6,12 @@
 
 import React, { useState, useEffect, useCallback } from 'react'
 import { api } from '../api/client'
-import { SearchEmptyIcon, BookIcon, EditIcon, TrashIcon, SearchIcon, CloseIcon, BookEmptyIcon } from '../components/Icons'
+import { SearchEmptyIcon, SearchIcon, CloseIcon, BookEmptyIcon } from '../components/Icons'
+import { GlossaryTermRow, type GlossaryTerm } from '../components/GlossaryTermRow'
 import { EmptyState } from '../components/EmptyState'
 import { useTranslation } from '../i18n'
 import { languageOptions } from '../shared/constants'
 import { useFeedback } from '../components/AppFeedback'
-
-interface GlossaryTerm {
-  source: string
-  target: string
-  sourceLang?: string
-  targetLang?: string
-}
 
 export const GlossaryPage: React.FC = () => {
   const { t } = useTranslation()
@@ -27,8 +21,11 @@ export const GlossaryPage: React.FC = () => {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
-  const [editForm, setEditForm] = useState<GlossaryTerm>({ source: '', target: '' })
-  const [newForm, setNewForm] = useState<GlossaryTerm>({ source: '', target: '', sourceLang: '', targetLang: '' })
+  const [editForm, setEditForm] = useState<GlossaryTerm>({ source: '', target: '', bidirectional: false })
+  const [newForm, setNewForm] = useState<GlossaryTerm>({
+    source: '', target: '', sourceLang: '', targetLang: '', bidirectional: true,
+  })
+  const [importBidirectional, setImportBidirectional] = useState(true)
   const [showAdd, setShowAdd] = useState(false)
   const [message, setMessage] = useState('')
   // Track whether the inline banner is showing a success or a failure,
@@ -64,7 +61,7 @@ export const GlossaryPage: React.FC = () => {
       toast(t('glossary.msg_added', 'Term added — it will highlight in live subtitles.'), 'success')
       setMessage(t('glossary.msg_added_short', 'Added'))
       setMessageKind('ok')
-      setNewForm({ source: '', target: '', sourceLang: '', targetLang: '' })
+      setNewForm({ source: '', target: '', sourceLang: '', targetLang: '', bidirectional: true })
       setShowAdd(false)
       load()
     } catch (e: any) {
@@ -126,7 +123,11 @@ export const GlossaryPage: React.FC = () => {
       if (!text) return
       const format: 'auto' | 'csv' | 'json' = file.name.toLowerCase().endsWith('.json') ? 'json' : 'auto'
       try {
-        const res = await api.importGlossaryContent(text, { format, mode: importMode })
+        const res = await api.importGlossaryContent(text, {
+          format,
+          mode: importMode,
+          default_bidirectional: importBidirectional,
+        })
         setMessage(
           t(
             'glossary.import_result',
@@ -183,7 +184,43 @@ export const GlossaryPage: React.FC = () => {
 
   const startEdit = (term: GlossaryTerm, idx: number) => {
     setEditingIndex(idx)
-    setEditForm({ ...term })
+    setEditForm({ ...term, bidirectional: Boolean(term.bidirectional) })
+  }
+
+  const handleToggleBidirectional = async (term: GlossaryTerm, index: number) => {
+    const nextBidirectional = !term.bidirectional
+    try {
+      const { status } = await api.updateGlossaryTerm(index, { ...term, bidirectional: nextBidirectional })
+      if (status !== 'ok') throw new Error(t('glossary.msg_failed', 'Could not save term'))
+      setMessage(nextBidirectional ? t('glossary.bidirectional', 'Bidirectional') : t('glossary.one_way', 'One-way'))
+      setMessageKind('ok')
+      load()
+    } catch (e: any) {
+      toast(t('glossary.msg_update_error', 'Update error: {msg}', { msg: e.message }), 'error')
+      setMessage(t('glossary.msg_update_error', 'Update error: {msg}', { msg: e.message }))
+      setMessageKind('err')
+    }
+    setTimeout(() => setMessage(''), 2000)
+  }
+
+  const allBidirectional = terms.length > 0 && terms.every((item) => Boolean(item.bidirectional))
+
+  const handleSetAllBidirectional = async (enabled: boolean) => {
+    try {
+      await api.setAllGlossaryBidirectional(enabled)
+      const label = enabled
+        ? t('glossary.msg_all_bidirectional', 'All terms set to bidirectional (↔)')
+        : t('glossary.msg_all_one_way', 'All terms set to one-way (→)')
+      toast(label, 'success')
+      setMessage(label)
+      setMessageKind('ok')
+      load()
+    } catch (e: any) {
+      toast(t('glossary.msg_update_error', 'Update error: {msg}', { msg: e.message }), 'error')
+      setMessage(t('glossary.msg_update_error', 'Update error: {msg}', { msg: e.message }))
+      setMessageKind('err')
+    }
+    setTimeout(() => setMessage(''), 2000)
   }
 
   if (loading) {
@@ -227,10 +264,32 @@ export const GlossaryPage: React.FC = () => {
               <option value="skip">{t('glossary.import_mode_skip', 'Import: skip duplicates')}</option>
               <option value="replace">{t('glossary.import_mode_replace', 'Import: replace all')}</option>
             </select>
+            <label
+              title={t('glossary.import_bidirectional_hint', 'Enable bidirectional translation when imported entries do not specify a direction')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer' }}
+            >
+              <input
+                type="checkbox"
+                checked={importBidirectional}
+                onChange={(e) => setImportBidirectional(e.target.checked)}
+              />
+              <span>{t('glossary.import_bidirectional', 'Import bidirectional')}</span>
+            </label>
             <label className="hp-btn hp-btn--exp" style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', margin: 0 }}>
               {t('glossary.import', 'Import')}
               <input type="file" accept=".csv,.txt,.tsv,.json" onChange={handleImport} style={{ display: 'none' }} />
             </label>
+            {terms.length > 0 && (
+              <button
+                className="hp-btn hp-btn--exp"
+                type="button"
+                onClick={() => void handleSetAllBidirectional(!allBidirectional)}
+              >
+                {allBidirectional
+                  ? t('glossary.set_all_one_way', 'Set all one-way')
+                  : t('glossary.set_all_bidirectional', 'Set all bidirectional')}
+              </button>
+            )}
             <button className="hp-btn hp-btn--exp" type="button" onClick={() => void handleExport('csv')}>
               {t('glossary.export_csv', 'Export CSV')}
             </button>
@@ -284,10 +343,20 @@ export const GlossaryPage: React.FC = () => {
           <select className="stb-select" value={newForm.sourceLang} onChange={(e) => setNewForm({ ...newForm, sourceLang: e.target.value })} style={{ height: 30 }}>
             {LANG_OPTIONS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
           </select>
-          <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>→</span>
+          <span style={{ color: newForm.bidirectional ? 'var(--accent)' : 'var(--text-muted)', fontSize: 12 }}>
+            {newForm.bidirectional ? '↔' : '→'}
+          </span>
           <select className="stb-select" value={newForm.targetLang} onChange={(e) => setNewForm({ ...newForm, targetLang: e.target.value })} style={{ height: 30 }}>
             {LANG_OPTIONS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
           </select>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={Boolean(newForm.bidirectional)}
+              onChange={(e) => setNewForm({ ...newForm, bidirectional: e.target.checked })}
+            />
+            <span>{newForm.bidirectional ? `↔ ${t('glossary.bidirectional', 'Bidirectional')}` : `→ ${t('glossary.one_way', 'One-way')}`}</span>
+          </label>
           <button className="s-btn s-btn--primary" onClick={handleAdd} style={{ height: 30 }}>{t('glossary.save')}</button>
         </div>
       )}
@@ -308,58 +377,24 @@ export const GlossaryPage: React.FC = () => {
         />
       ) : (
         <div className="hp-groups">
-          {filtered.map((term, displayIdx) => {
+          {filtered.map((term) => {
             const realIdx = terms.indexOf(term)
-            const isEditing = editingIndex === realIdx
             return (
-              <div key={realIdx} className="hp-group">
-                {isEditing ? (
-                  <div style={{ padding: '10px 14px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <input className="hp-search" value={editForm.source}
-                      onChange={(e) => setEditForm({ ...editForm, source: e.target.value })}
-                      style={{ width: 140, height: 28, fontSize: 12 }} />
-                    <input className="hp-search" value={editForm.target}
-                      onChange={(e) => setEditForm({ ...editForm, target: e.target.value })}
-                      style={{ width: 140, height: 28, fontSize: 12 }} />
-                    <select className="stb-select" value={editForm.sourceLang || ''}
-                      onChange={(e) => setEditForm({ ...editForm, sourceLang: e.target.value })}
-                      style={{ height: 28, fontSize: 11 }}>
-                      {LANG_OPTIONS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
-                    </select>
-                    <select className="stb-select" value={editForm.targetLang || ''}
-                      onChange={(e) => setEditForm({ ...editForm, targetLang: e.target.value })}
-                      style={{ height: 28, fontSize: 11 }}>
-                      {LANG_OPTIONS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
-                    </select>
-                    <button className="s-btn s-btn--primary" onClick={() => handleEdit(realIdx)} style={{ height: 26, fontSize: 11 }}>{t('glossary.save')}</button>
-                    <button className="s-btn s-btn--danger" onClick={() => setEditingIndex(null)} style={{ height: 26, fontSize: 11 }}>{t('glossary.cancel')}</button>
-                  </div>
-                ) : (
-                  <div className="hp-group-header">
-                    <div className="hp-group-left">
-                      <span className="hp-group-icon" style={{ display: 'flex', alignItems: 'center', color: 'var(--accent)' }}>
-                        <BookIcon size={15} />
-                      </span>
-                      <span className="hp-group-name" style={{ fontSize: 13, marginLeft: 6 }}>
-                        <span style={{ color: 'var(--text-secondary)' }}>{term.source}</span>
-                        <span style={{ color: 'var(--text-muted)', margin: '0 6px' }}>→</span>
-                        <span>{term.target}</span>
-                      </span>
-                    </div>
-                    <div className="hp-group-right">
-                      {(term.sourceLang || term.targetLang) && (
-                        <span className="hp-group-count">{term.sourceLang || 'General'} → {term.targetLang || 'General'}</span>
-                      )}
-                      <button className="stb-btn" onClick={() => startEdit(term, realIdx)} style={{ display: 'flex', alignItems: 'center', padding: 5 }} title="Edit">
-                        <EditIcon size={14} />
-                      </button>
-                      <button className="stb-btn" onClick={() => handleDelete(realIdx)} style={{ display: 'flex', alignItems: 'center', padding: 5, color: '#ef4444' }} title="Delete">
-                        <TrashIcon size={14} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <GlossaryTermRow
+                key={realIdx}
+                term={term}
+                realIdx={realIdx}
+                isEditing={editingIndex === realIdx}
+                editForm={editForm}
+                langOptions={LANG_OPTIONS}
+                t={t}
+                onChangeEditForm={setEditForm}
+                onSaveEdit={handleEdit}
+                onCancelEdit={() => setEditingIndex(null)}
+                onStartEdit={startEdit}
+                onDelete={handleDelete}
+                onToggleBidirectional={handleToggleBidirectional}
+              />
             )
           })}
         </div>

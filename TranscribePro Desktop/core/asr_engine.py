@@ -171,7 +171,21 @@ class ASRManager:
     def _glossary_prompt(self) -> str:
         try:
             from core.glossary import glossary_manager
-            return ", ".join(term["source"] for term in glossary_manager.terms if term.get("source"))[:1000]
+            hints = []
+            seen = set()
+            for term in glossary_manager.terms:
+                candidates = (
+                    (term.get("source"), term.get("target"))
+                    if term.get("bidirectional")
+                    else (term.get("source"),)
+                )
+                for phrase in candidates:
+                    clean = (phrase or "").strip()
+                    low = clean.lower()
+                    if clean and low not in seen:
+                        seen.add(low)
+                        hints.append(clean)
+            return ", ".join(hints)[:1000]
         except Exception:
             return ""
 

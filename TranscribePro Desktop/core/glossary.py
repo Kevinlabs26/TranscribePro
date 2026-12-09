@@ -11,6 +11,12 @@ from loguru import logger
 
 from config import DATA_DIR
 from core.cache import translation_cache
+from core.glossary_direction import (
+    collect_asr_source_terms,
+    extract_text_terms,
+    iter_directed_terms,
+    parse_bidirectional_flag,
+)
 
 GLOSSARY_FILE = DATA_DIR / "glossary.json"
 
@@ -87,19 +93,23 @@ def _sanitize_term_text(value) -> str:
     return collapsed[:MAX_TERM_CHARS]
 
 
-def _norm_term(t: dict) -> Optional[Dict[str, str]]:
+def _norm_term(t: dict, *, default_bidirectional: bool = False) -> Optional[Dict[str, Any]]:
     if not isinstance(t, dict):
         return None
     source = _sanitize_term_text(t.get("source"))
     target = _sanitize_term_text(t.get("target"))
     if not source or not target:
         return None
-    return {
+    normalized: Dict[str, Any] = {
         "source": source,
         "target": target,
         "sourceLang": _sanitize_term_text(t.get("sourceLang") or t.get("source_lang")),
         "targetLang": _sanitize_term_text(t.get("targetLang") or t.get("target_lang")),
     }
+    if parse_bidirectional_flag(t.get("bidirectional"), default=default_bidirectional):
+        # Omit the key when false to stay compatible with existing 4-key dict comparisons.
+        normalized["bidirectional"] = True
+    return normalized
 
 
 def _parse_csv_rows(text: str) -> List[List[str]]:
@@ -114,7 +124,7 @@ def _parse_csv_rows(text: str) -> List[List[str]]:
     return [list(row) for row in reader]
 
 
-def _row_to_term(row: List[str]) -> Optional[Dict[str, str]]:
+def _row_to_term(row: List[str], *, default_bidirectional: bool = False) -> Optional[Dict[str, Any]]:
     if not row or len(row) < 2:
         return None
     cells = [c.strip() for c in row]
@@ -127,19 +137,22 @@ def _row_to_term(row: List[str]) -> Optional[Dict[str, str]]:
         "译名",
     ):
         return None
+    raw_bidirectional = cells[4] if len(cells) > 4 and cells[4] != "" else None
     return _norm_term(
         {
             "source": cells[0],
             "target": cells[1],
             "sourceLang": cells[2] if len(cells) > 2 else "",
             "targetLang": cells[3] if len(cells) > 3 else "",
-        }
+            "bidirectional": raw_bidirectional,
+        },
+        default_bidirectional=default_bidirectional,
     )
 
 
 class GlossaryManager:
     def __init__(self):
-        self.terms: List[Dict[str, str]] = []
+        self.terms: List[Dict[str, Any]] = []
         self._write_lock = Lock()
         self._load()
 
@@ -172,7 +185,7 @@ class GlossaryManager:
     def add_term(self, t):
         return bool(self.add_terms_batch([t])["added"])
 
-    def add_terms_batch(self, items, mode: str = "skip"):
+    def add_terms_batch(self, items, mode: str = "skip", default_bidirectional: bool = False):
         """
         mode:
           - skip: skip duplicates (default)
@@ -187,7 +200,7 @@ class GlossaryManager:
             for index, term in enumerate(terms):
                 positions.setdefault(_term_key(term), index)
             for item in items or []:
-                term = _norm_term(item)
+                term = _norm_term(item, default_bidirectional=default_bidirectional)
                 if term is None:
                     skipped += 1
                     continue
@@ -229,11 +242,28 @@ class GlossaryManager:
                 self._commit(terms)
             return True
 
+    def set_all_bidirectional(self, enabled: bool) -> int:
+        """Toggle bidirectional translation on every glossary entry."""
+        with self._write_lock:
+            updated_terms = []
+            changed = 0
+            for existing in self.terms:
+                copy_term = {k: v for k, v in existing.items() if k != "bidirectional"}
+                if enabled:
+                    copy_term["bidirectional"] = True
+                if copy_term != existing:
+                    changed += 1
+                updated_terms.append(copy_term)
+            if changed:
+                self._commit(updated_terms)
+            return changed
+
     def _language_terms(self, sl, tl):
         return (
-            term for term in self.terms
-            if _compatible_lang(_lang(term.get("sourceLang")), sl)
-            and _compatible_lang(_lang(term.get("targetLang")), tl)
+            directed
+            for directed, _is_reverse in iter_directed_terms(
+                self.terms, sl, tl, compatible_lang_fn=_compatible_lang, lang_fn=_lang, fold_fn=_fold
+            )
         )
 
     def get_terms(self, sl, tl):
@@ -241,27 +271,24 @@ class GlossaryManager:
         return list(islice(self._language_terms(_lang(sl), _lang(tl)), MAX_TERMS_PER_LANG_PAIR))
 
     def get_terms_for_text(self, text, sl, tl):
-        haystack = _fold(text or "")
-        sl, tl = _lang(sl), _lang(tl)
-        if not haystack:
-            return []
-        matches = {}
-        for term in self._language_terms(sl, tl):
-            source = _fold(term.get("source") or "")
-            if not source or not _contains_term(haystack, source):
-                continue
-            source_lang, target_lang = _lang(term.get("sourceLang")), _lang(term.get("targetLang"))
-            specificity = (int(bool(source_lang)) + int(source_lang == sl) if sl not in ("", "auto") else int(not source_lang),
-                           bool(target_lang) and target_lang == tl, bool(target_lang))
-            if source not in matches or specificity > matches[source][0]:
-                matches[source] = (specificity, term)
-        return [matches[source][1] for source in sorted(matches, key=len, reverse=True)]
+        return extract_text_terms(
+            self.terms,
+            text,
+            sl,
+            tl,
+            compatible_lang_fn=_compatible_lang,
+            lang_fn=_lang,
+            fold_fn=_fold,
+            contains_term_fn=_contains_term,
+        )
 
     def get_source_terms(self, source_lang):
-        language = _lang(source_lang)
-        return (
-            term for term in self._language_terms(language, "")
-            if language not in ("", "auto") or not _lang(term.get("sourceLang"))
+        return collect_asr_source_terms(
+            self.terms,
+            source_lang,
+            compatible_lang_fn=_compatible_lang,
+            lang_fn=_lang,
+            fold_fn=_fold,
         )
 
     def asr_hint(self, source_lang):
@@ -304,7 +331,7 @@ class GlossaryManager:
     def export_csv(self) -> str:
         buf = io.StringIO()
         writer = csv.writer(buf, lineterminator="\n")
-        writer.writerow(["source", "target", "sourceLang", "targetLang"])
+        writer.writerow(["source", "target", "sourceLang", "targetLang", "bidirectional"])
         for t in self.terms:
             writer.writerow(
                 [
@@ -312,6 +339,7 @@ class GlossaryManager:
                     t.get("target", ""),
                     t.get("sourceLang", ""),
                     t.get("targetLang", ""),
+                    "true" if t.get("bidirectional") else "false",
                 ]
             )
         return buf.getvalue()
@@ -319,7 +347,13 @@ class GlossaryManager:
     def export_json(self) -> str:
         return json.dumps(self.terms, ensure_ascii=False, indent=2)
 
-    def import_from_text(self, content: str, fmt: str = "auto", mode: str = "skip") -> Dict[str, Any]:
+    def import_from_text(
+        self,
+        content: str,
+        fmt: str = "auto",
+        mode: str = "skip",
+        default_bidirectional: bool = False,
+    ) -> Dict[str, Any]:
         """Import terms from CSV/TSV/JSON text body."""
         text = content or ""
         fmt = (fmt or "auto").strip().lower()
@@ -334,24 +368,40 @@ class GlossaryManager:
                 data = data["terms"]
             if not isinstance(data, list):
                 raise ValueError("JSON glossary must be an array of {source, target, ...}")
-            items = [x for x in data if isinstance(x, dict)]
+            for raw_item in data:
+                if isinstance(raw_item, dict):
+                    term = _norm_term(raw_item, default_bidirectional=default_bidirectional)
+                    if term:
+                        items.append(term)
         else:
-            # Also support source=target lines
-            if "=" in text and "," not in text.split("\n", 1)[0] and "\t" not in text.split("\n", 1)[0]:
+            # Also support source=target, source<->target, and source↔target lines
+            first_line = text.split("\n", 1)[0]
+            if (
+                ("," not in first_line and "\t" not in first_line)
+                and ("=" in text or "<->" in text or "↔" in text)
+            ):
                 for line in text.splitlines():
                     line = line.strip()
-                    if not line or line.startswith("#") or "=" not in line:
+                    if not line or line.startswith("#"):
                         continue
-                    src, _, tgt = line.partition("=")
-                    term = _norm_term({"source": src, "target": tgt})
+                    if "<->" in line or "↔" in line:
+                        sep = "<->" if "<->" in line else "↔"
+                        src, _, tgt = line.partition(sep)
+                        term = _norm_term({"source": src, "target": tgt, "bidirectional": True})
+                    elif "=" in line:
+                        src, _, tgt = line.partition("=")
+                        term = _norm_term({"source": src, "target": tgt}, default_bidirectional=default_bidirectional)
+                    else:
+                        continue
                     if term:
                         items.append(term)
             else:
                 for row in _parse_csv_rows(text):
-                    term = _row_to_term(row)
+                    term = _row_to_term(row, default_bidirectional=default_bidirectional)
                     if term:
                         items.append(term)
 
+        # Items are already normalized above; do not re-apply default_bidirectional to explicit false rows.
         result = self.add_terms_batch(items, mode=mode)
         result["total_parsed"] = len(items)
         result["format"] = fmt
@@ -360,8 +410,17 @@ class GlossaryManager:
 
     def match_phrases(self, side: str = "source") -> List[str]:
         """Phrases for UI highlighting, longest first."""
-        key = "source" if side != "target" else "target"
-        phrases = [t.get(key, "").strip() for t in self.terms if t.get(key, "").strip()]
+        primary_key = "source" if side != "target" else "target"
+        reverse_key = "target" if primary_key == "source" else "source"
+        phrases: List[str] = []
+        for t in self.terms:
+            primary_val = (t.get(primary_key) or "").strip()
+            if primary_val:
+                phrases.append(primary_val)
+            if t.get("bidirectional"):
+                reverse_val = (t.get(reverse_key) or "").strip()
+                if reverse_val:
+                    phrases.append(reverse_val)
         # unique preserve order by length desc
         seen = set()
         ordered = []

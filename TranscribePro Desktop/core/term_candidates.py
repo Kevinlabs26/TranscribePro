@@ -120,10 +120,12 @@ def extract_term_candidates(
     """
     Return candidates: {source, target, count, source_lang, target_lang, already_in_glossary}
     """
-    existing = {
-        term_key(t["source"], t.get("sourceLang"), t.get("targetLang"))
-        for t in glossary_manager.terms if t.get("source")
-    }
+    existing = set()
+    for t in glossary_manager.terms:
+        if t.get("source"):
+            existing.add(term_key(t["source"], t.get("sourceLang"), t.get("targetLang")))
+        if t.get("bidirectional") and t.get("target"):
+            existing.add(term_key(t["target"], t.get("targetLang"), t.get("sourceLang")))
 
     # key -> stats
     stats: dict[str, dict] = {}
