@@ -229,10 +229,11 @@ textarea.ph-input { height: auto; resize: vertical; font-family: inherit; }
   letter-spacing: -1px;
   cursor: grab;
   user-select: none;
-  opacity: 0.45;
+  opacity: 0;
+  transition: opacity 120ms ease;
   padding: 2px;
 }
-.ph-card:hover .ph-drag-handle, .ph-cat-row:hover .ph-drag-handle { opacity: 1; }
+.ph-card:hover .ph-drag-handle, .ph-cat-row:hover .ph-drag-handle { opacity: 0.85; }
 .ph-drag-handle--cat { padding-left: 4px; font-size: 11px; }
 .is-dragging { opacity: 0.45; }
 .ph-cat-item.is-drop-target, .ph-cat-row.is-drop-target {
