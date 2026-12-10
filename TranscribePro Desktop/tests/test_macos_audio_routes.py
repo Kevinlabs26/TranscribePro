@@ -133,3 +133,87 @@ async def test_macos_receive_opens_blackhole_input_at_pipeline_rate(monkeypatch,
         if listener._worker is not None:
             listener._worker.cancel()
             await asyncio.gather(listener._worker, return_exceptions=True)
+
+
+def test_macos_input_falls_back_to_native_rate_and_channels_on_9986(monkeypatch, mac_devices):
+    mac_devices[2]["default_samplerate"] = 48000.0
+    attempts = []
+    received = []
+
+    class FakePortAudioError(Exception):
+        pass
+
+    class FallbackInputStream:
+        def __init__(self, *, device, channels, samplerate, blocksize, callback, **_kwargs):
+            attempts.append((device, channels, samplerate, blocksize))
+            if (channels, samplerate, blocksize) != (16, 48000, 0):
+                raise FakePortAudioError("Error opening InputStream: Internal PortAudio error [PaErrorCode -9986]")
+            self.callback = callback
+
+        def start(self):
+            frame = np.zeros((480, 16), dtype=np.float32)
+            frame[:, 0] = 0.2
+            frame[:, 1] = 0.6
+            self.callback(frame, 480, None, None)
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(audio_capture.sd, "PortAudioError", FakePortAudioError)
+    monkeypatch.setattr(audio_capture.sd, "InputStream", FallbackInputStream)
+
+    cap = audio_capture.MicrophoneCapture(device_id="BlackHole 16ch", sample_rate=16000, channels=2)
+    cap.add_callback(received.append)
+    cap.start()
+    cap.stop()
+
+    assert attempts == [(2, 2, 16000, 480), (2, 2, 48000, 0), (2, 16, 48000, 0)]
+    assert len(received) == 1
+    assert len(received[0]) == 160
+    assert np.mean(received[0]) == pytest.approx(0.4)
+
+
+@pytest.mark.asyncio
+async def test_macos_output_falls_back_to_native_rate_and_stereo_on_9986(monkeypatch, mac_devices):
+    mac_devices[3]["default_samplerate"] = 48000.0
+    attempts = []
+    written = []
+
+    class FakePortAudioError(Exception):
+        pass
+
+    class FallbackOutputStream:
+        active = False
+
+        def __init__(self, *, device, channels, samplerate, **_kwargs):
+            attempts.append((device, channels, samplerate))
+            if (channels, samplerate) == (1, 24000):
+                raise FakePortAudioError("Internal PortAudio error [PaErrorCode -9986]")
+
+        def start(self):
+            self.active = True
+
+        def write(self, frames):
+            written.append(frames.shape)
+
+        def stop(self):
+            self.active = False
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(pipeline.settings, "tts_mute", False)
+    monkeypatch.setattr(pipeline.settings, "tts_volume", 100)
+    monkeypatch.setattr(audio_capture.sd, "PortAudioError", FakePortAudioError)
+    monkeypatch.setattr(audio_capture.sd, "OutputStream", FallbackOutputStream)
+
+    async def frames():
+        yield np.ones(240, dtype=np.float32)
+
+    player = audio_capture.AudioPlayback("vb-cable")
+    assert await player.play_pcm_async(frames(), 24000)
+    assert attempts == [(3, 1, 24000), (3, 2, 48000)]
+    assert written == [(480, 2)]

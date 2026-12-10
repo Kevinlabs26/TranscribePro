@@ -14,6 +14,7 @@ import {
   ipcMain,
   shell,
   dialog,
+  systemPreferences,
 } from 'electron'
 import path from 'path'
 import fs from 'fs'
@@ -329,6 +330,12 @@ app.whenReady().then(async () => {
   logger.info('Electron ready')
 
   Menu.setApplicationMenu(null)
+
+  if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('microphone') === 'not-determined') {
+    void systemPreferences.askForMediaAccess('microphone').catch((err) => {
+      logger.warn(`macOS microphone permission request failed: ${err}`)
+    })
+  }
 
   // 1. Python Daemon
   try {

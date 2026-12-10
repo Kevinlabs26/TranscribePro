@@ -507,20 +507,28 @@ class MicrophoneCapture:
         try:
             dev_idx = self.input_device()
 
-            def callback(indata, frames, time, status):
-                data = indata.mean(axis=1) if self.channels > 1 else indata[:, 0].copy()
-                for cb in self._callbacks:
-                    cb(data)
+            if MAC_AUDIO:
+                from core.mac_audio_fallback import open_mac_input_stream
 
-            self._stream = sd.InputStream(
-                device=dev_idx,
-                channels=self.channels,
-                samplerate=self.sample_rate,
-                blocksize=480, # 30ms @ 16kHz
-                dtype=np.float32,
-                callback=callback,
-                **({"extra_settings": sd.CoreAudioSettings()} if MAC_AUDIO else {}),
-            )
+                def dispatch(mono: np.ndarray):
+                    for cb in self._callbacks:
+                        cb(mono)
+
+                self._stream = open_mac_input_stream(sd, dev_idx, self.sample_rate, self.channels, dispatch)
+            else:
+                def callback(indata, frames, time, status):
+                    data = indata.mean(axis=1) if self.channels > 1 else indata[:, 0].copy()
+                    for cb in self._callbacks:
+                        cb(data)
+
+                self._stream = sd.InputStream(
+                    device=dev_idx,
+                    channels=self.channels,
+                    samplerate=self.sample_rate,
+                    blocksize=480, # 30ms @ 16kHz
+                    dtype=np.float32,
+                    callback=callback,
+                )
             self._stream.start()
             logger.info("MicrophoneCapture started")
         except Exception as e:
@@ -707,16 +715,29 @@ class AudioPlayback:
             with self._output_lock:
                 if not enabled():
                     return False
-                stream = sd.OutputStream(
-                    samplerate=sample_rate, channels=1, dtype="float32",
-                    device=device, extra_settings=extra,
-                )
+                if MAC_AUDIO:
+                    from core.mac_audio_fallback import open_mac_output_stream, resample_mono_float32
+
+                    stream, out_rate, out_ch = open_mac_output_stream(sd, device, None, sample_rate, extra)
+                else:
+                    out_rate, out_ch = sample_rate, 1
+                    stream = sd.OutputStream(
+                        samplerate=sample_rate, channels=1, dtype="float32",
+                        device=device, extra_settings=extra,
+                    )
                 self._echo_until = float("inf")
                 try:
                     stream.start()
                     while samples is not None and enabled():
                         gain = max(0.0, min(1.0, settings.tts_volume / 100))
-                        stream.write((samples * gain).reshape(-1, 1))
+                        out_samples = samples * gain
+                        if MAC_AUDIO and out_rate != sample_rate:
+                            out_samples = resample_mono_float32(out_samples, sample_rate, out_rate)
+                        if out_ch > 1:
+                            frame_block = np.repeat(out_samples.reshape(-1, 1), out_ch, axis=1)
+                        else:
+                            frame_block = out_samples.reshape(-1, 1)
+                        stream.write(frame_block)
                         if notify_started:
                             notify_started()
                             notify_started = None
