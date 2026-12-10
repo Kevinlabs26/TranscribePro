@@ -124,3 +124,43 @@ def open_mac_output_stream(
             extra_settings=extra,
         )
         return stream, native_rate, out_ch
+
+
+def play_mac_audio_buffer(
+    sd_mod,
+    samples: np.ndarray,
+    sample_rate: int,
+    device: Optional[int],
+    extra,
+    aborted_event,
+    notify_started: Optional[Callable[[], None]] = None,
+) -> bool:
+    """Play an in-memory buffer via CoreAudio OutputStream with native-rate fallback."""
+    mono = mix_input_to_mono(samples, mix_channels=2) if samples.ndim > 1 else np.asarray(samples, dtype=np.float32).reshape(-1)
+    if mono.size == 0:
+        return True
+    stream, out_rate, out_ch = open_mac_output_stream(sd_mod, device, None, sample_rate, extra)
+    if out_rate != sample_rate:
+        mono = resample_mono_float32(mono, sample_rate, out_rate)
+    frame_block = np.repeat(mono.reshape(-1, 1), out_ch, axis=1) if out_ch > 1 else mono.reshape(-1, 1)
+    chunk_frames = max(1, out_rate // 20)
+    try:
+        stream.start()
+        for offset in range(0, len(frame_block), chunk_frames):
+            if aborted_event.is_set():
+                return False
+            stream.write(frame_block[offset:offset + chunk_frames])
+            if notify_started:
+                notify_started()
+                notify_started = None
+        if aborted_event.is_set():
+            return False
+        stream.stop()
+        return True
+    finally:
+        try:
+            if stream.active:
+                stream.abort()
+        finally:
+            stream.close()
+

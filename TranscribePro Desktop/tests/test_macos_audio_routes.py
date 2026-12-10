@@ -217,3 +217,54 @@ async def test_macos_output_falls_back_to_native_rate_and_stereo_on_9986(monkeyp
     assert await player.play_pcm_async(frames(), 24000)
     assert attempts == [(3, 1, 24000), (3, 2, 48000)]
     assert written == [(480, 2)]
+
+
+@pytest.mark.asyncio
+async def test_macos_play_async_falls_back_to_native_rate_and_stereo_on_9986(monkeypatch, mac_devices):
+    import io
+    import soundfile as sf
+
+    mac_devices[3]["default_samplerate"] = 48000.0
+    attempts = []
+    written = []
+    started = []
+
+    class FakePortAudioError(Exception):
+        pass
+
+    class FallbackOutputStream:
+        active = False
+
+        def __init__(self, *, device, channels, samplerate, **_kwargs):
+            attempts.append((device, channels, samplerate))
+            if (channels, samplerate) == (1, 24000):
+                raise FakePortAudioError("Internal PortAudio error [PaErrorCode -9986]")
+
+        def start(self):
+            self.active = True
+
+        def write(self, frames):
+            written.append(frames.shape)
+
+        def stop(self):
+            self.active = False
+
+        def close(self):
+            pass
+
+    wav_buf = io.BytesIO()
+    sf.write(wav_buf, np.ones(240, dtype=np.float32), 24000, format="WAV")
+
+    monkeypatch.setattr(pipeline.settings, "tts_mute", False)
+    monkeypatch.setattr(pipeline.settings, "tts_volume", 100)
+    monkeypatch.setattr(audio_capture.sd, "PortAudioError", FakePortAudioError)
+    monkeypatch.setattr(audio_capture.sd, "OutputStream", FallbackOutputStream)
+
+    player = audio_capture.AudioPlayback("vb-cable")
+    player.on_started = lambda: started.append(True)
+    assert await player.play_async(wav_buf.getvalue())
+    assert attempts == [(3, 1, 24000), (3, 2, 48000)]
+    assert sum(rows for rows, _cols in written) == 480
+    assert all(cols == 2 for _rows, cols in written)
+    assert started == [True]
+

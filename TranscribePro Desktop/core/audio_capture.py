@@ -838,6 +838,12 @@ class AudioPlayback:
                     return False
                 self._echo_until = float("inf")
                 try:
+                    if MAC_AUDIO:
+                        from core.mac_audio_fallback import play_mac_audio_buffer
+
+                        return play_mac_audio_buffer(
+                            sd, samples, sample_rate, device, extra, self._aborted, notify_started
+                        )
                     sd.play(samples, sample_rate, device=device, extra_settings=extra)
                     if notify_started:
                         notify_started()
