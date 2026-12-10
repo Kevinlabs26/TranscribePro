@@ -800,3 +800,69 @@ def test_gemini_noise_gate_filters_idle_noise_and_keeps_tail():
     assert np.allclose(gate.filter_chunk(quiet), quiet)
     assert np.allclose(gate.filter_chunk(quiet), quiet)
     assert np.count_nonzero(gate.filter_chunk(quiet)) == 0
+
+
+@pytest.mark.asyncio
+async def test_preview_gemini_live_voice_and_http_endpoint(monkeypatch):
+    import io
+    import wave
+    from core import gemini_live_preview as preview_module
+
+    sent_frames = []
+    sample_pcm = (np.ones(2400, dtype=np.int16) * 1000).tobytes()
+    b64_pcm = base64.b64encode(sample_pcm).decode("ascii")
+
+    class FakePreviewSocket:
+        def __init__(self):
+            self._incoming = asyncio.Queue()
+
+        async def send(self, raw_text: str):
+            frame = json.loads(raw_text)
+            sent_frames.append(frame)
+            if "setup" in frame:
+                await self._incoming.put(json.dumps({"setupComplete": {}}))
+            elif "clientContent" in frame:
+                await self._incoming.put(json.dumps({
+                    "serverContent": {
+                        "modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": b64_pcm}}]},
+                        "turnComplete": True,
+                    }
+                }))
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            item = await self._incoming.get()
+            if item is None:
+                raise StopAsyncIteration
+            return item
+
+        async def close(self):
+            await self._incoming.put(None)
+
+    wav_bytes = await preview_module.preview_gemini_live_voice(
+        "AIza-preview", voice_name="Charon", language="zh", connect_fn=lambda _key: asyncio.sleep(0, result=FakePreviewSocket()),
+    )
+    assert sent_frames[0]["setup"]["model"] == "models/gemini-4-live"
+    assert sent_frames[0]["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Charon"
+    assert "clientContent" in sent_frames[1]
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wav_file:
+        assert wav_file.getframerate() == 24000
+        assert wav_file.readframes(2400) == sample_pcm
+
+    monkeypatch.setattr(server, "DAEMON_TOKEN", "secret")
+    monkeypatch.setattr(settings, "gemini_live_provider_profile", "g1")
+    monkeypatch.setattr(settings, "provider_profiles", [])
+    http_client = TestClient(server.app, headers={"X-TranscribePro-Token": "secret"})
+    missing_key_resp = http_client.post("/api/gemini-live/preview-voice", json={"voice_name": "Charon", "language": "zh"})
+    assert missing_key_resp.status_code == 422
+
+    monkeypatch.setattr(settings, "provider_profiles", [{"id": "g1", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "api_key": "AIza-ok"}])
+    async def fake_preview(api_key, voice_name="", language="zh"):
+        return wav_bytes
+    monkeypatch.setattr(preview_module, "preview_gemini_live_voice", fake_preview)
+    ok_resp = http_client.post("/api/gemini-live/preview-voice", json={"voice_name": "Charon", "language": "zh"})
+    assert ok_resp.status_code == 200
+    assert ok_resp.headers["content-type"].startswith("audio/wav")
+    assert ok_resp.content == wav_bytes

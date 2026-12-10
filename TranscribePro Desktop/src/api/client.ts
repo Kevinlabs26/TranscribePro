@@ -340,6 +340,25 @@ export const api = {
       body: JSON.stringify({ profile_id: profileId, model }),
     }),
 
+  previewGeminiLiveVoice: async (voiceName = '', profileId = '', language = ''): Promise<Blob> => {
+    const res = await fetch(`${DAEMON_BASE}/api/gemini-live/preview-voice`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...daemonHeaders() },
+      body: JSON.stringify({ voice_name: voiceName, profile_id: profileId, language }),
+    })
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`
+      try {
+        const body = await res.json()
+        detail = String(body?.error || body?.detail || detail)
+      } catch {
+        // Ignore parse error and fall back to status text.
+      }
+      throw new Error(detail)
+    }
+    return res.blob()
+  },
+
   checkConnectivity: () =>
     request<{
       status: string

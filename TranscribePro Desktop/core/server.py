@@ -573,6 +573,29 @@ async def test_gemini_live(d: dict):
         return JSONResponse(status_code=502, content={"error": redact_text(str(exc))})
 
 
+@app.post("/api/gemini-live/preview-voice")
+async def preview_gemini_live_voice_endpoint(d: dict):
+    """Synthesize a brief spoken sample using the chosen Gemini Live voice."""
+    from core.gemini_live_preview import preview_gemini_live_voice
+    from core.gemini_live_protocol import resolve_gemini_api_key
+    from core.gemini_live_turn import GeminiLiveError
+
+    profile_id = str((d or {}).get("profile_id") or "")
+    voice_name = str((d or {}).get("voice_name") or "")
+    language = str((d or {}).get("language") or settings.app_language or "zh")
+    api_key = resolve_gemini_api_key(settings, profile_id)
+    if not api_key:
+        return JSONResponse(
+            status_code=422,
+            content={"error": "Add a Google Gemini provider profile with an API key first."},
+        )
+    try:
+        wav_bytes = await preview_gemini_live_voice(api_key, voice_name=voice_name, language=language)
+        return Response(content=wav_bytes, media_type="audio/wav")
+    except GeminiLiveError as exc:
+        return JSONResponse(status_code=502, content={"error": redact_text(str(exc))})
+
+
 @app.post("/api/providers/test-model")
 async def test_provider_model(d: dict):
     """Verify that one configured model is exposed by its provider.

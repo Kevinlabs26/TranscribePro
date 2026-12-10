@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { useTranslation } from '../i18n'
 import type { AppSettings } from '../types'
@@ -35,6 +35,8 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
   const { t } = useTranslation()
   const { toast } = useFeedback()
   const [testing, setTesting] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
+  const previewAudioRef = useRef<{ audio: HTMLAudioElement; url: string } | null>(null)
   const [testNotice, setTestNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [readiness, setReadiness] = useState<{
     active: boolean
@@ -78,6 +80,16 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
   const selectedModel = settings.gemini_live_model || 'gemini-4-live-translate'
   const selectedVoice = settings.gemini_live_voice || ''
 
+  const stopPreviewAudio = () => {
+    const current = previewAudioRef.current
+    if (!current) return
+    current.audio.pause()
+    URL.revokeObjectURL(current.url)
+    previewAudioRef.current = null
+  }
+
+  useEffect(() => stopPreviewAudio, [])
+
   const runConnectionTest = async () => {
     setTesting(true)
     setTestNotice(null)
@@ -93,6 +105,25 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
       toast(failText, 'error')
     } finally {
       setTesting(false)
+    }
+  }
+
+  const runVoicePreview = async () => {
+    stopPreviewAudio()
+    setPreviewing(true)
+    try {
+      const blob = await api.previewGeminiLiveVoice(selectedVoice, selectedProfileId, settings.app_language || 'zh')
+      const url = URL.createObjectURL(blob)
+      const audio = new Audio(url)
+      previewAudioRef.current = { audio, url }
+      audio.onended = () => stopPreviewAudio()
+      audio.onerror = () => stopPreviewAudio()
+      await audio.play()
+    } catch (failure: any) {
+      const reason = String(failure?.message || '').trim() || 'Preview failed'
+      toast(t('settings.gemini_live.preview_failed', 'Voice preview failed: {reason}', { reason }), 'error')
+    } finally {
+      setPreviewing(false)
     }
   }
 
@@ -159,29 +190,39 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
 
         <label className="srow">
           <span className="slabel">{t('settings.gemini_live.voice_label', 'Live voice')}</span>
-          <select
-            value={selectedVoice}
-            onChange={(e) => void onChange('gemini_live_voice', e.target.value)}
-          >
-            <option value="">{t('settings.gemini_live.voice_default', 'Model default')}</option>
-            <optgroup label={t('settings.gemini_live.voice_female_group', 'Female voices')}>
-              {FEMALE_VOICES.map((voiceOption) => (
-                <option key={voiceOption.value} value={voiceOption.value}>
-                  {t(voiceOption.labelKey, voiceOption.fallback)}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label={t('settings.gemini_live.voice_male_group', 'Male voices')}>
-              {MALE_VOICES.map((voiceOption) => (
-                <option key={voiceOption.value} value={voiceOption.value}>
-                  {t(voiceOption.labelKey, voiceOption.fallback)}
-                </option>
-              ))}
-            </optgroup>
-          </select>
+          <div className="srow-control-group">
+            <select
+              value={selectedVoice}
+              onChange={(e) => void onChange('gemini_live_voice', e.target.value)}
+            >
+              <option value="">{t('settings.gemini_live.voice_default', 'Model default')}</option>
+              <optgroup label={t('settings.gemini_live.voice_female_group', 'Female voices')}>
+                {FEMALE_VOICES.map((voiceOption) => (
+                  <option key={voiceOption.value} value={voiceOption.value}>
+                    {t(voiceOption.labelKey, voiceOption.fallback)}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label={t('settings.gemini_live.voice_male_group', 'Male voices')}>
+                {MALE_VOICES.map((voiceOption) => (
+                  <option key={voiceOption.value} value={voiceOption.value}>
+                    {t(voiceOption.labelKey, voiceOption.fallback)}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+            <button type="button" className="s-btn" disabled={previewing} onClick={() => void runVoicePreview()}>
+              {previewing
+                ? t('settings.gemini_live.previewing_voice', 'Previewing…')
+                : t('settings.gemini_live.preview_voice', 'Preview')}
+            </button>
+          </div>
         </label>
 
-        <label className="srow">
+        <label
+          className="srow"
+          title={t('settings.gemini_live.strict_lang_desc', 'Locks prompt instructions to the selected source and target languages. Recommended; does not mute quiet speech.')}
+        >
           <span className="slabel">{t('settings.gemini_live.strict_lang_label', 'Strict language lock')}</span>
           <input
             type="checkbox"
@@ -189,11 +230,11 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
             onChange={(e) => void onChange('gemini_live_strict_language', e.target.checked)}
           />
         </label>
-        <p className="s-hint">
-          {t('settings.gemini_live.strict_lang_desc', 'Locks prompt instructions to the selected source and target languages. Recommended; does not mute quiet speech.')}
-        </p>
 
-        <label className="srow">
+        <label
+          className="srow"
+          title={t('settings.gemini_live.noise_gate_desc', 'Mutes very faint background noise before sending audio. Turn off if soft or distant speech gets clipped.')}
+        >
           <span className="slabel">{t('settings.gemini_live.noise_gate_label', 'Suppress ambient noise (Noise Gate)')}</span>
           <input
             type="checkbox"
@@ -201,11 +242,11 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
             onChange={(e) => void onChange('gemini_live_noise_gate', e.target.checked)}
           />
         </label>
-        <p className="s-hint">
-          {t('settings.gemini_live.noise_gate_desc', 'Mutes very faint background noise before sending audio. Turn off if soft or distant speech gets clipped.')}
-        </p>
 
-        <label className="srow">
+        <label
+          className="srow"
+          title={t('settings.gemini_live.low_vad_desc', 'Requires clearer speech onset on Gemini servers. Helps in noisy rooms; turn off if short opening words are missed.')}
+        >
           <span className="slabel">{t('settings.gemini_live.low_vad_label', 'Reduce false speech triggers (Low VAD)')}</span>
           <input
             type="checkbox"
@@ -213,9 +254,6 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
             onChange={(e) => void onChange('gemini_live_low_vad', e.target.checked)}
           />
         </label>
-        <p className="s-hint">
-          {t('settings.gemini_live.low_vad_desc', 'Requires clearer speech onset on Gemini servers. Helps in noisy rooms; turn off if short opening words are missed.')}
-        </p>
 
         {testNotice && (
           <p className="s-hint" role={testNotice.kind === 'error' ? 'alert' : undefined}>
@@ -249,16 +287,8 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
             )}
           </p>
         )}
-        {readiness && readiness.active && (
-          <p className="s-hint" data-testid="gemini-live-active">
-            {t('settings.gemini_live.active', 'Gemini Live will handle the next session.')}
-          </p>
-        )}
         <p className="s-hint">
-          {t(
-            'settings.gemini_live.hint',
-            'Streams 16 kHz audio over official Google Gemini Live WebSocket and plays 24 kHz translated speech to your output device or virtual cable. Supports Google AI Studio Free Tier; use a billed project for confidential meetings.',
-          )}
+          {t('settings.gemini_live.hint', 'Uses Google Gemini Live speech-to-speech translation; use a billed project for confidential meetings.')}
         </p>
       </>}
     </SettingsSection>
