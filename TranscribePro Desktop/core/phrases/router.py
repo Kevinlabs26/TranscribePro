@@ -57,6 +57,8 @@ def reorder_categories(d: dict):
     ids = (d or {}).get("ids")
     if not isinstance(ids, list):
         return JSONResponse({"error": "ids list required."}, status_code=422)
+    if len(ids) > 2000:
+        return JSONResponse({"error": "Too many ids (max 2000)."}, status_code=422)
     updated = phrase_store.reorder_categories(ids)
     _notify_phrases_changed()
     return {"status": "ok", "updated": updated}
@@ -113,6 +115,8 @@ def reorder_phrases(d: dict):
     ids = (d or {}).get("ids")
     if not isinstance(ids, list):
         return JSONResponse({"error": "ids list required."}, status_code=422)
+    if len(ids) > 2000:
+        return JSONResponse({"error": "Too many ids (max 2000)."}, status_code=422)
     updated = phrase_store.reorder_phrases(ids)
     _notify_phrases_changed()
     return {"status": "ok", "updated": updated}
@@ -143,6 +147,8 @@ def batch_delete_phrases(d: dict):
     ids = (d or {}).get("ids")
     if not isinstance(ids, list):
         return JSONResponse({"error": "ids list required."}, status_code=422)
+    if len(ids) > 2000:
+        return JSONResponse({"error": "Too many ids (max 2000)."}, status_code=422)
     deleted = phrase_store.batch_delete_phrases(ids)
     _notify_phrases_changed()
     return {"status": "ok", "deleted": deleted}
@@ -158,6 +164,8 @@ async def translate_phrase(d: dict):
     target_lang = str((d or {}).get("target_lang") or "fr").strip() or "fr"
     if not source_text:
         return JSONResponse({"error": "source_text is required."}, status_code=422)
+    if len(source_text) > 1000:
+        return JSONResponse({"error": "source_text exceeds 1000 characters."}, status_code=422)
     try:
         if not settings.offline_mode and settings.live_speech_mode == "gemini_live":
             api_key = resolve_gemini_api_key(settings)
@@ -226,22 +234,32 @@ def export_phrases(format: str = "json"):
         return Response(
             content=export_phrases_csv(phrases),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": 'attachment; filename="phrases.csv"'},
+            headers={
+                "Content-Disposition": 'attachment; filename="phrases.csv"',
+                "X-Content-Type-Options": "nosniff",
+            },
         )
     return Response(
         content=export_phrases_json(cats, phrases),
         media_type="application/json; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="phrases.json"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="phrases.json"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
 @router.post("/import")
 def import_phrases(d: dict):
     content = str((d or {}).get("content") or "")
+    if len(content) > 2_000_000:
+        return JSONResponse({"error": "Import payload exceeds 2 MB limit."}, status_code=413)
     fmt = str((d or {}).get("format") or "auto").strip().lower()
     mode = str((d or {}).get("mode") or "merge").strip().lower()
     try:
         items = parse_phrases_import(content, fmt=fmt)
+        if len(items) > 2000:
+            return JSONResponse({"error": "Too many phrases in single import (max 2000)."}, status_code=422)
         res = import_phrases_into_store(phrase_store, items, mode=mode)
         _notify_phrases_changed()
         return res

@@ -64,6 +64,7 @@ async def preview_gemini_live_voice(
         raise GeminiLiveError("auth" if is_auth_failure(detail) else "network", f"Gemini Live connection failed: {detail}") from exc
 
     pcm_chunks: list[bytes] = []
+    total_pcm_bytes = 0
     prompt_sent = False
     try:
         await socket.send(json.dumps(build_setup_message("gemini-4-live", src_lang, tgt_lang, voice_name=voice_name)))
@@ -82,7 +83,11 @@ async def preview_gemini_live_voice(
                 for part in (content.get("modelTurn") or {}).get("parts") or []:
                     inline = part.get("inlineData") if isinstance(part, dict) else None
                     if isinstance(inline, dict) and str(inline.get("mimeType") or "").startswith("audio/pcm"):
-                        pcm_chunks.append(base64.b64decode(inline.get("data") or ""))
+                        decoded = base64.b64decode(inline.get("data") or "")
+                        total_pcm_bytes += len(decoded)
+                        if total_pcm_bytes > 10 * 1024 * 1024:
+                            raise GeminiLiveError("protocol", "Gemini Live audio response exceeded size limit.")
+                        pcm_chunks.append(decoded)
                 if content.get("turnComplete") or (content.get("generationComplete") and pcm_chunks):
                     break
     except asyncio.TimeoutError as exc:

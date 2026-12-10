@@ -61,17 +61,25 @@ def export_phrases_json(categories: List[Dict[str, Any]], phrases: List[Dict[str
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
+def _safe_csv_cell(value: Any) -> str:
+    """Prefix spreadsheet formula triggers so exported cells never execute in Excel/Sheets."""
+    text = str(value or "")
+    if text.lstrip(" ").startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + text
+    return text
+
+
 def export_phrases_csv(phrases: List[Dict[str, Any]]) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
     writer.writerow(BILINGUAL_PHRASE_HEADERS)
     for p in phrases:
         writer.writerow([
-            p.get("category_name") or "",
-            p.get("step_group") or "",
-            p.get("source_text") or "",
-            p.get("target_text") or "",
-            p.get("target_lang") or "fr",
+            _safe_csv_cell(p.get("category_name") or ""),
+            _safe_csv_cell(p.get("step_group") or ""),
+            _safe_csv_cell(p.get("source_text") or ""),
+            _safe_csv_cell(p.get("target_text") or ""),
+            _safe_csv_cell(p.get("target_lang") or "fr"),
             "true" if p.get("favorite") else "false",
         ])
     return "\ufeff" + buf.getvalue()

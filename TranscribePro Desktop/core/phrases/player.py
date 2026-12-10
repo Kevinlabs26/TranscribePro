@@ -80,6 +80,21 @@ class PhrasePlayer:
         except OSError as exc:
             logger.debug("Phrase cache write skipped: {}", exc)
 
+    def clear_audio_cache(self) -> int:
+        cache_dir = _cache_dir()
+        if not cache_dir.is_dir():
+            return 0
+        removed = 0
+        for pattern in ("*.audio", "*.tmp"):
+            for entry in cache_dir.glob(pattern):
+                if entry.is_file() and not entry.is_symlink():
+                    try:
+                        entry.unlink()
+                        removed += 1
+                    except OSError:
+                        pass
+        return removed
+
     async def _synthesize_cached(self, text: str, target_lang: str, *, force_refresh: bool = False) -> tuple[bytes, bool]:
         engine, voice = _resolve_engine_and_voice(target_lang)
         cache_file = self._cache_path(engine, voice, target_lang, text)

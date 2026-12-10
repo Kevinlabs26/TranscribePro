@@ -45,6 +45,14 @@ def _fold(text):
     return unicodedata.normalize("NFKC", text).casefold()
 
 
+def _safe_csv_cell(value: Any) -> str:
+    """Prefix formula triggers so exported glossary CSV cells cannot evaluate in spreadsheets."""
+    text = str(value or "")
+    if text.lstrip(" ").startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + text
+    return text
+
+
 def term_key(source, source_lang="", target_lang=""):
     return _fold(source.strip()), _lang(source_lang), _lang(target_lang)
 
@@ -356,10 +364,10 @@ class GlossaryManager:
         for t in self.terms:
             writer.writerow(
                 [
-                    t.get("source", ""),
-                    t.get("target", ""),
-                    t.get("sourceLang", ""),
-                    t.get("targetLang", ""),
+                    _safe_csv_cell(t.get("source", "")),
+                    _safe_csv_cell(t.get("target", "")),
+                    _safe_csv_cell(t.get("sourceLang", "")),
+                    _safe_csv_cell(t.get("targetLang", "")),
                     "true" if t.get("bidirectional") else "false",
                 ]
             )

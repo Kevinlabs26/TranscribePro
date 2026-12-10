@@ -582,11 +582,13 @@ async def test_gemini_live(d: dict):
 async def preview_gemini_live_voice_endpoint(d: dict):
     """Synthesize a brief spoken sample using the chosen Gemini Live voice."""
     from core.gemini_live_preview import preview_gemini_live_voice
-    from core.gemini_live_protocol import resolve_gemini_api_key
+    from core.gemini_live_protocol import GEMINI_LIVE_VOICES, resolve_gemini_api_key
     from core.gemini_live_turn import GeminiLiveError
 
     profile_id = str((d or {}).get("profile_id") or "")
-    voice_name = str((d or {}).get("voice_name") or "")
+    voice_name = str((d or {}).get("voice_name") or "").strip()
+    if voice_name and voice_name not in GEMINI_LIVE_VOICES:
+        return JSONResponse(status_code=422, content={"error": "Unsupported Gemini Live voice."})
     language = str((d or {}).get("language") or settings.app_language or "zh")
     api_key = resolve_gemini_api_key(settings, profile_id)
     if not api_key:
@@ -886,6 +888,7 @@ class ClearLocalDataRequest(BaseModel):
 async def clear_local_data(request: ClearLocalDataRequest):
     from core.cache import translation_cache
     from core.history import history_manager
+    from core.phrases import phrase_player
     from core.recorder import audio_recorder
     from core.session_artifacts import clear_all as clear_session_artifacts
     from core.stats import stats_manager
@@ -904,6 +907,8 @@ async def clear_local_data(request: ClearLocalDataRequest):
                 clear()
                 if name == "history":
                     clear_session_artifacts()
+                elif name == "cache":
+                    phrase_player.clear_audio_cache()
                 result[name] = True
             except Exception:
                 logger.exception("Could not clear local {}", name)

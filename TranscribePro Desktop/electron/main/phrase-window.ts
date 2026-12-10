@@ -32,7 +32,9 @@ function stateFile(): string {
 
 function loadState(): PhraseWindowState {
   try {
-    const raw = fs.readFileSync(stateFile(), 'utf-8')
+    const file = stateFile()
+    if (fs.statSync(file).size > 65536) return {}
+    const raw = fs.readFileSync(file, 'utf-8')
     const parsed = JSON.parse(raw)
     if (parsed && typeof parsed === 'object') return parsed as PhraseWindowState
   } catch { /* defaults on first run */ }

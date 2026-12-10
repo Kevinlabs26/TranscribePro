@@ -24,6 +24,9 @@ from core.gemini_live_turn import (
 )
 
 
+_MAX_PCM_BYTES = 10 * 1024 * 1024
+
+
 def build_verbatim_speech_setup(target_lang: str, voice_name: str = "") -> dict:
     """Build a Gemini Live 4 setup that speaks the supplied text verbatim."""
     lang_tag = normalize_gemini_lang_code(target_lang)
@@ -55,10 +58,11 @@ def build_verbatim_speech_setup(target_lang: str, voice_name: str = "") -> dict:
 def _collect_server_content(
     content: dict,
     pcm_chunks: list[bytes],
+    total_pcm_bytes: int,
     transcript: str,
     fallback_text: str,
-) -> tuple[str, str, bool]:
-    """Extract transcription fragments and PCM16 audio chunks from serverContent."""
+) -> tuple[str, str, bool, int]:
+    """Extract transcription fragments and bounded PCM16 audio chunks from serverContent."""
     output_tr = content.get("outputTranscription")
     if isinstance(output_tr, dict) and output_tr.get("text"):
         transcript = append_streaming_fragment(transcript, str(output_tr["text"]))
@@ -69,10 +73,14 @@ def _collect_server_content(
         if isinstance(inline, dict) and str(inline.get("mimeType") or "").startswith("audio/pcm"):
             raw_b64 = inline.get("data")
             if isinstance(raw_b64, str) and raw_b64:
-                pcm_chunks.append(base64.b64decode(raw_b64))
+                decoded = base64.b64decode(raw_b64)
+                total_pcm_bytes += len(decoded)
+                if total_pcm_bytes > _MAX_PCM_BYTES:
+                    raise GeminiLiveError("protocol", "Gemini Live audio response exceeded size limit.")
+                pcm_chunks.append(decoded)
         if not part.get("thought") and isinstance(part.get("text"), str) and part["text"]:
             fallback_text = append_streaming_fragment(fallback_text, part["text"])
-    return transcript, fallback_text, bool(content.get("turnComplete"))
+    return transcript, fallback_text, bool(content.get("turnComplete")), total_pcm_bytes
 
 
 async def _open_live_socket(api_key: str, connect_fn):
@@ -93,6 +101,7 @@ async def _run_live_text_turn(
     """Run a single text-input turn against Gemini Live and return text + WAV audio."""
     socket = await _open_live_socket(api_key, connect_fn)
     pcm_chunks: list[bytes] = []
+    total_pcm_bytes = 0
     transcript, fallback_text, prompt_sent = "", "", False
     try:
         await socket.send(json.dumps(setup_payload))
@@ -108,8 +117,8 @@ async def _run_live_text_turn(
                 content = payload.get("serverContent")
                 if not isinstance(content, dict):
                     continue
-                transcript, fallback_text, done = _collect_server_content(
-                    content, pcm_chunks, transcript, fallback_text
+                transcript, fallback_text, done, total_pcm_bytes = _collect_server_content(
+                    content, pcm_chunks, total_pcm_bytes, transcript, fallback_text
                 )
                 if done:
                     break

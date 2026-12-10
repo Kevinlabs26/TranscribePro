@@ -254,11 +254,15 @@ class PhraseStore:
         valid = [int(i) for i in ids if isinstance(i, int) and not isinstance(i, bool)]
         if not valid:
             return 0
-        placeholders = ",".join("?" for _ in valid)
         conn = self._get_conn()
-        cur = conn.execute(f"DELETE FROM phrases WHERE id IN ({placeholders})", valid)
+        total_deleted = 0
+        for offset in range(0, len(valid), 500):
+            batch = valid[offset:offset + 500]
+            placeholders = ",".join("?" for _ in batch)
+            cur = conn.execute(f"DELETE FROM phrases WHERE id IN ({placeholders})", batch)
+            total_deleted += cur.rowcount
         conn.commit()
-        return cur.rowcount
+        return total_deleted
 
     def reorder_phrases(self, ordered_ids: List[int]) -> int:
         valid = self._normalize_id_list(ordered_ids)
