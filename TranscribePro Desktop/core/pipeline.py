@@ -837,7 +837,12 @@ class TranslationManager:
         try:
             pipeline.start()
         except Exception:
-            if pipeline._worker is not None:
+            needs_cleanup = (
+                getattr(pipeline, "_worker", None) is not None
+                or getattr(pipeline, "_live_task", None) is not None
+                or getattr(pipeline, "capture", None) is not None
+            )
+            if needs_cleanup:
                 try:
                     await pipeline.stop()
                 except Exception as cleanup_exc:

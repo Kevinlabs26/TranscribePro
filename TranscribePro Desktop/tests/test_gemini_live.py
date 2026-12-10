@@ -755,3 +755,18 @@ def test_gemini_live_twenty_new_languages_setup_and_mappings():
     assert normalize_glossary_lang("立陶宛") == "lt"
     assert normalize_glossary_lang("高棉语") == "km"
     assert normalize_glossary_lang("乌克兰语") == "uk"
+
+
+@pytest.mark.asyncio
+async def test_start_send_surfaces_real_gemini_live_start_error(monkeypatch):
+    from core.pipeline import TranslationManager
+
+    monkeypatch.setattr(settings, "live_speech_mode", "gemini_live")
+    monkeypatch.setattr(settings, "offline_mode", False)
+
+    def raise_missing_device(self):
+        raise RuntimeError("Playback device missing")
+
+    monkeypatch.setattr(pipeline_module.GeminiLivePipeline, "start", raise_missing_device)
+    with pytest.raises(RuntimeError, match="Playback device missing"):
+        await TranslationManager().start_send("zh", "fr", "mic:1", "out:1")
