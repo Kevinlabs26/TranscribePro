@@ -604,12 +604,18 @@ class AudioPlayback:
     def volume_percent(self) -> int:
         from config import settings
 
-        raw = settings.receive_tts_volume if self.role == "receive" else settings.tts_volume
+        if self.role == "preview":
+            raw = settings.receive_tts_volume if settings.receive_tts_volume > 0 else (settings.tts_volume or 100)
+        else:
+            raw = settings.receive_tts_volume if self.role == "receive" else settings.tts_volume
         return max(0, min(100, int(raw)))
 
     def is_muted(self) -> bool:
         from config import settings
 
+        # Explicit local previews ignore receive_tts_enabled / tts_mute toggles.
+        if self.role == "preview":
+            return False
         enabled = getattr(settings, "receive_tts_enabled", False) if self.role == "receive" else not settings.tts_mute
         return (not enabled) or self.volume_percent() <= 0
 
@@ -804,7 +810,7 @@ class AudioPlayback:
 
         try:
             device = self.device_id
-            if self.role == "receive":
+            if self.role in ("receive", "preview"):
                 from core.receive_playback import resolve_receive_output_device
 
                 device, info = resolve_receive_output_device(sd, device, MAC_AUDIO)
@@ -886,7 +892,7 @@ class AudioPlayback:
                         return play_mac_audio_buffer(
                             sd, samples, sample_rate, device, extra, self._aborted, notify_started
                         )
-                    if self.role == "receive":
+                    if self.role in ("receive", "preview"):
                         from core.receive_playback import play_output_stream_buffer
 
                         return play_output_stream_buffer(

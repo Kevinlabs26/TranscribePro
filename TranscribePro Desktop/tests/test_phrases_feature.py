@@ -112,7 +112,7 @@ async def test_phrase_player_caches_audio_and_ducks_mic_only_for_send(monkeypatc
     phrase = {"source_text": "你好", "target_text": "Bonjour", "target_lang": "fr"}
     res1 = await player.play_phrase(phrase, mode="preview")
     assert res1["cached"] is False
-    assert played[-1] == ("receive", "system", b"FAKE_WAV_BYTES", False)
+    assert played[-1] == ("preview", "system", b"FAKE_WAV_BYTES", False)
 
     # 2nd play in send mode hits cache, ducks mic (True), and logs subtitle on send stream.
     res2 = await player.play_phrase(phrase, mode="send")
@@ -276,4 +276,19 @@ async def test_phrase_translate_router_and_player_use_gemini_live_mode(monkeypat
         mode="preview",
     )
     assert play_miss["cached"] is False
+
+
+def test_preview_playback_is_not_muted_when_receive_tts_disabled(monkeypatch):
+    from core.audio_capture import AudioPlayback
+
+    monkeypatch.setattr(settings, "receive_tts_enabled", False)
+    monkeypatch.setattr(settings, "tts_mute", True)
+    monkeypatch.setattr(settings, "receive_tts_volume", 100)
+    monkeypatch.setattr(settings, "tts_volume", 100)
+
+    preview = AudioPlayback("system", role="preview")
+    receive = AudioPlayback("system", role="receive")
+    assert preview.is_muted() is False
+    assert receive.is_muted() is True
+    assert preview.volume_percent() == 100
 

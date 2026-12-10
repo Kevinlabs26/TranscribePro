@@ -139,7 +139,7 @@ class PhrasePlayer:
             audio, cached = await self._synthesize_cached(text, lang)
             if mode == "preview":
                 dev = output_device or settings.receive_tts_output_device or "system"
-                playback = AudioPlayback(dev, role="receive")
+                playback = AudioPlayback(dev, role="preview")
                 playback.check_device()
                 self._active_playback = playback
                 try:
