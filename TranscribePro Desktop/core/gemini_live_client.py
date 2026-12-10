@@ -10,19 +10,12 @@ from websockets.exceptions import ConnectionClosed
 
 from core.diagnostics import redact_text
 from core.gemini_live_protocol import (
-    build_audio_input_message,
-    build_audio_stream_end_message,
-    build_setup_message,
-    build_text_input_message,
-    make_comfort_silence_bytes,
+    build_audio_input_message, build_audio_stream_end_message,
+    build_setup_message, build_text_input_message, make_comfort_silence_bytes,
 )
 from core.gemini_live_turn import (
-    GeminiLiveError,
-    GeminiLiveTurnAssembler,
-    decode_live_frame,
-    default_ws_connect,
-    is_auth_failure,
-    test_gemini_live_connection,
+    GeminiLiveError, GeminiLiveTurnAssembler, decode_live_frame,
+    default_ws_connect, is_auth_failure, test_gemini_live_connection,
 )
 
 _MAX_RECONNECT_ATTEMPTS = 6
@@ -62,15 +55,15 @@ class GeminiLiveClient:
         self._on_error = on_error
         self._connect_fn = connect_fn or default_ws_connect
         self._turns = GeminiLiveTurnAssembler(
-            on_transcript=on_transcript,
-            on_audio=on_audio,
-            on_interrupted=on_interrupted,
-            on_turn_closed=on_turn_closed,
+            on_transcript=on_transcript, on_audio=on_audio,
+            on_interrupted=on_interrupted, on_turn_closed=on_turn_closed,
         )
 
         self._socket = None
         self._receive_task: asyncio.Task | None = None
         self._reconnect_task: asyncio.Task | None = None
+        self._flush_task: asyncio.Task | None = None
+        self._send_lock = asyncio.Lock()
         self._setup_event = asyncio.Event()
         self._closing = False
         self._resumption_handle: str | None = None
@@ -161,7 +154,8 @@ class GeminiLiveClient:
         self._reconnect_attempts += 1
         if not self._setup_event.is_set():
             self._setup_event.set()
-        self._reconnect_task = asyncio.create_task(self._reconnect_soon())
+        if self._reconnect_task is None or self._reconnect_task.done():
+            self._reconnect_task = asyncio.create_task(self._reconnect_soon())
 
     async def _reconnect_soon(self) -> None:
         delay = min(0.5 * (2 ** (self._reconnect_attempts - 1)), 8.0)
@@ -183,13 +177,16 @@ class GeminiLiveClient:
             self._reconnect_attempts = 0
             self._setup_event.set()
             self._emit_status("ready")
-            asyncio.create_task(self._flush_pending_audio())
+            if self._flush_task is not None and not self._flush_task.done():
+                self._flush_task.cancel()
+            self._flush_task = asyncio.create_task(self._flush_pending_audio())
             return
         resumption = payload.get("sessionResumptionUpdate")
         if isinstance(resumption, dict) and resumption.get("resumable") and resumption.get("newHandle"):
             self._resumption_handle = str(resumption["newHandle"])
         if "goAway" in payload and not self._closing:
-            asyncio.create_task(self._trigger_go_away_reconnect())
+            if self._reconnect_task is None or self._reconnect_task.done():
+                self._reconnect_task = asyncio.create_task(self._trigger_go_away_reconnect())
             return
         content = payload.get("serverContent")
         if isinstance(content, dict):
@@ -218,10 +215,15 @@ class GeminiLiveClient:
             return
         silence = make_comfort_silence_bytes()
         try:
-            for _ in range(2):
-                await self._socket.send(json.dumps(build_audio_input_message(silence)))
-            while self._pending_audio and self.is_ready:
-                await self._socket.send(json.dumps(build_audio_input_message(self._pending_audio.popleft())))
+            async with self._send_lock:
+                if not self.is_ready:
+                    return
+                for _ in range(2):
+                    await self._socket.send(json.dumps(build_audio_input_message(silence)))
+                while self._pending_audio and self.is_ready:
+                    await self._socket.send(json.dumps(build_audio_input_message(self._pending_audio.popleft())))
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             logger.debug("Gemini Live pending audio flush interrupted: {}", exc)
 
@@ -233,7 +235,11 @@ class GeminiLiveClient:
             self._pending_audio.append(pcm16_bytes)
             return
         try:
-            await self._socket.send(json.dumps(build_audio_input_message(pcm16_bytes)))
+            async with self._send_lock:
+                if not self.is_ready:
+                    self._pending_audio.append(pcm16_bytes)
+                    return
+                await self._socket.send(json.dumps(build_audio_input_message(pcm16_bytes)))
         except Exception:
             self._pending_audio.append(pcm16_bytes)
 
@@ -260,12 +266,16 @@ class GeminiLiveClient:
         except Exception as exc:
             raise GeminiLiveError("network", f"Failed to send text over Gemini Live: {exc}") from exc
 
-    async def _close_socket(self) -> None:
-        if self._receive_task is not None:
-            self._receive_task.cancel()
+    async def _cancel_task(self, attr_name: str) -> None:
+        task = getattr(self, attr_name, None)
+        if task is not None:
+            task.cancel()
             with suppress(asyncio.CancelledError):
-                await self._receive_task
-            self._receive_task = None
+                await task
+            setattr(self, attr_name, None)
+
+    async def _close_socket(self) -> None:
+        await self._cancel_task("_receive_task")
         if self._socket is not None:
             with suppress(Exception):
                 await self._socket.close()
@@ -275,11 +285,8 @@ class GeminiLiveClient:
         """Shut down timers, flush active transcripts, and close the WebSocket."""
         self._closing = True
         self._pending_audio.clear()
-        if self._reconnect_task is not None:
-            self._reconnect_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._reconnect_task
-            self._reconnect_task = None
+        await self._cancel_task("_flush_task")
+        await self._cancel_task("_reconnect_task")
         self._turns.flush_turn()
         await self._close_socket()
         self._emit_status("disconnected")

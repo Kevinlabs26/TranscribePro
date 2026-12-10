@@ -22,6 +22,7 @@ import { ActionErrorBanner } from '../components/ActionErrorBanner'
 import { ToastStack, type ToastItem } from '../components/Toast'
 import { OutputVolumeControl } from '../components/OutputVolumeControl'
 import { ReceivePlaybackBar } from '../components/ReceivePlaybackBar'
+import { VolumeMeter } from '../components/VolumeMeter'
 import { classifyError, isRecoveredByTranslation } from '../shared/errorMap'
 import { countRealSubtitles, resolveResumeActionMode, type ResumableSession } from '../shared/sessionResume'
 import { shouldWarnReceiveLoopback } from '../shared/receivePlayback'
@@ -137,7 +138,6 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
-  const [volumes, setVolumes] = useState<Record<Direction, number>>({ receive: 0, send: 0 })
 
  // 
   // Live draft text from the streaming zipformer tap; replaced on each final.
@@ -298,24 +298,19 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   }, [])
 
   useEffect(() => {
-    if (macAudio) return
+    if (macAudio || !advancedOpen || streamStatus.receive.running) return
     refreshProcesses()
-    // WASAPI sessions only appear while apps have audio open; poll so the
-    // dropdown fills in when Zoom/Chrome starts playing without manual refresh.
-    const timer = window.setInterval(refreshProcesses, 4000)
+    // WASAPI sessions only appear while audio is active; poll only while the scope picker is open.
+    const timer = window.setInterval(refreshProcesses, 8000)
     return () => window.clearInterval(timer)
-  }, [macAudio, refreshProcesses])
+  }, [macAudio, advancedOpen, streamStatus.receive.running, refreshProcesses])
 
  // WS 
   const handleEvent = useCallback((ev: WSEvent) => {
     const { direction } = ev.data
-    if (ev.type === 'volume') {
-      setVolumes(current => ({ ...current, [direction]: ev.data.value }))
-      return
-    }
+    if (ev.type === 'volume') return
     if (ev.type === 'status') {
       setPendingFor(direction, false)
-      if (!ev.data.running) setVolumes(current => ({ ...current, [direction]: 0 }))
       if (ev.data.status === 'Running') clearStreamError(direction)
     }
     if (ev.type === 'session_ended') {
@@ -596,8 +591,6 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   }
 
  // entries
-  const volumePercent = (direction: Direction) => Math.min(100, Math.max(0, volumes[direction] * 200))
-  const volPct = volumePercent(streamType)
   const running = status.running
   const stopping = status.status === 'Stopping'
   const sendStatus = streamStatus.send
@@ -746,9 +739,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             <span className="status-dot" data-state={streamErrors[direction] ? 'error' : busy ? 'busy' : stream.running ? 'active' : 'idle'} />
             {statusLabel}
           </span>
-          {stream.running && <div className="ctrl-wave" aria-hidden="true">
-            <div className="ctrl-wave-in" style={{ width: `${volumePercent(direction)}%` }} />
-          </div>}
+          {stream.running && <VolumeMeter direction={direction} active={stream.running} />}
         </div>
         {direction === 'send' && canCancelSpeech && (
           <button type="button" className="ctrl-scene-chip" onClick={cancelSpeech}>
@@ -955,7 +946,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
                     : t('connectivity.retry', 'Recheck')}
             </button>
             <span className={`ctrl-status ${errorText ? 'is-error' : ''}`}>{localizedStatusText()}</span>
-            <div className="ctrl-wave"><div className="ctrl-wave-in" style={{ width: `${volPct}%` }} /></div>
+            <VolumeMeter direction={streamType} active={running} />
           </div>
         </div>
 

@@ -315,6 +315,15 @@ class SystemAudioCapture:
         info = SystemAudioCapture.list_audio_processes_info()
         return [(item["name"], item["pid"]) for item in info["processes"]]
 
+def decode_aligned_stereo_pcm16(raw: bytes):
+    """Decode 4-byte aligned stereo PCM16LE bytes to mono float32 and return consumed byte count."""
+    usable = len(raw) - (len(raw) % 4)
+    if usable <= 0:
+        return np.zeros(0, dtype=np.float32), 0
+    samples = np.frombuffer(raw[:usable], dtype="<i2").reshape(-1, 2).mean(axis=1) / 32768.0
+    return samples.astype(np.float32), usable
+
+
 class ProcessAudioCapture:
     def __init__(self, process_id, sample_rate=16000):
         self.process_id = process_id
@@ -415,6 +424,7 @@ class ProcessAudioCapture:
     def _run(self):
         temp_dir = None
         wav_path = None
+        wav_stream = None
         try:
             helper = os.path.join(os.path.dirname(os.path.dirname(__file__)), "native", "bin", "ApplicationLoopback.exe")
             if not os.path.exists(helper):
@@ -425,33 +435,32 @@ class ProcessAudioCapture:
             self._process = subprocess.Popen([helper, str(self.process_id), "includetree", wav_path], creationflags=subprocess.CREATE_NO_WINDOW)
             offset = 44
             # Source rate is read once from the WAV header (bytes 24-27, little-endian uint32).
-            # The helper may emit 44.1 or 48 kHz depending on the system audio device; the
-            # resample ratio was hard-coded to 44100 which pitch-shifted 48 kHz streams.
             source_rate = 0
             self._ready.set()
             while self._running and self._process.poll() is None:
-                if os.path.exists(wav_path) and os.path.getsize(wav_path) > offset:
-                    with open(wav_path, "rb") as stream:
-                        stream.seek(offset)
-                        raw = stream.read()
-                    offset += len(raw)
+                if wav_stream is None and os.path.exists(wav_path) and os.path.getsize(wav_path) > offset:
+                    wav_stream = open(wav_path, "rb")
+                if wav_stream is not None:
                     if not source_rate:
                         try:
-                            with open(wav_path, "rb") as _hdr:
-                                _hdr.seek(24)
-                                _rate_bytes = _hdr.read(4)
+                            wav_stream.seek(24)
+                            _rate_bytes = wav_stream.read(4)
                             if len(_rate_bytes) == 4:
                                 source_rate = int.from_bytes(_rate_bytes, byteorder="little", signed=False)
                         except Exception:
                             source_rate = 0
                         if not source_rate:
                             source_rate = 44100  # safe fallback for the common case
-                    samples = np.frombuffer(raw[:len(raw) - len(raw) % 4], dtype="<i2").reshape(-1, 2).mean(axis=1) / 32768.0
-                    if len(samples):
-                        target = max(1, round(len(samples) * self.sample_rate / source_rate))
-                        data = np.interp(np.linspace(0, len(samples) - 1, target), np.arange(len(samples)), samples).astype(np.float32)
-                        for cb in self._callbacks:
-                            cb(data)
+                    wav_stream.seek(offset)
+                    raw = wav_stream.read()
+                    if raw:
+                        samples, consumed = decode_aligned_stereo_pcm16(raw)
+                        offset += consumed
+                        if len(samples):
+                            target = max(1, round(len(samples) * self.sample_rate / source_rate))
+                            data = np.interp(np.linspace(0, len(samples) - 1, target), np.arange(len(samples)), samples).astype(np.float32)
+                            for cb in self._callbacks:
+                                cb(data)
                 time.sleep(0.03)
             if self._running and self._process and self._process.returncode:
                 raise RuntimeError(f"Application loopback helper exited with code {self._process.returncode}")
@@ -460,6 +469,11 @@ class ProcessAudioCapture:
             logger.error(f"ProcessAudioCapture error: {error}")
             self._ready.set()
         finally:
+            if wav_stream is not None:
+                try:
+                    wav_stream.close()
+                except Exception:
+                    pass
             # stop() terminates the helper on another thread. Wait until it
             # releases the WAV handle before attempting to remove the file.
             if self._process and self._process.poll() is None:

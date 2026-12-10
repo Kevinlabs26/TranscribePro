@@ -3,7 +3,7 @@ TranscribePro - Backend API & WebSocket daemon
 """
 import asyncio, json, os, re, secrets
 import httpx
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
@@ -155,6 +155,7 @@ async def lifespan(app: FastAPI):
     from core.tts_engine import tts_manager
 
     async with provider_http_pool():
+        mgr.q = asyncio.Queue(maxsize=mgr.EVENT_QUEUE_MAXSIZE)
         event_task = asyncio.create_task(mgr.loop())
         try:
             yield
@@ -163,6 +164,8 @@ async def lifespan(app: FastAPI):
                 await translation_manager.stop_all()
             finally:
                 event_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await event_task
                 await tts_manager.close_google_client()
 
 
@@ -1980,6 +1983,8 @@ async def shutdown():
     from core.stats import stats_manager
     history_manager.flush()
     stats_manager.flush()
+    from core.database import close_all
+    close_all()
     asyncio.get_running_loop().call_later(0.5, os._exit, 0)
     return {"status": "shutting_down"}
 
@@ -2101,6 +2106,11 @@ async def ws_stream(ws: WebSocket):
                             settings.last_send_source_lang, settings.last_send_target_lang)
                     send_status("receive")
                     send_status("send")
+                elif cmd == "toggle_live_captions":
+                    enabled = settings.asr_live_captions if msg.get("enabled") is None else bool(msg.get("enabled"))
+                    for pipe in (translation_manager.receive_pipeline, translation_manager.send_pipeline):
+                        if pipe is not None and hasattr(pipe, "set_live_captions"):
+                            await pipe.set_live_captions(enabled)
                 else:
                     raise ValueError(f"Unknown command: {cmd}")
             except Exception as e:

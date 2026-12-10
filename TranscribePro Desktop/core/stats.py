@@ -1,4 +1,5 @@
 import json
+import threading
 from datetime import date
 from pathlib import Path
 from loguru import logger
@@ -38,6 +39,7 @@ class StatsManager:
         # so old files without newer keys still get sensible zero values.
         self.d = dict(DEFAULT_STATS)
         self.dirty = False
+        self._lock = threading.Lock()
         self.load()
 
     def load(self):
@@ -71,23 +73,26 @@ class StatsManager:
             self.d["first_use_date"] = date.today().isoformat()
             self.dirty = True
     def save(self):
-        # Atomic write (tmp + replace) — corrupt JSON state was a real
-        # historical failure mode in this app.
-        try:
-            self.fp.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.fp.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(self.d, ensure_ascii=False, indent=2), encoding="utf-8")
-            tmp.replace(self.fp)
-            self.dirty = False
-        except Exception:
-            logger.exception(f"Failed to save stats file {self.fp}")
+        # Atomic write (tmp + replace) — serialize concurrent thread flushes.
+        with self._lock:
+            try:
+                self.fp.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.fp.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(self.d, ensure_ascii=False, indent=2), encoding="utf-8")
+                tmp.replace(self.fp)
+                self.dirty = False
+            except Exception:
+                logger.exception(f"Failed to save stats file {self.fp}")
+
     def flush(self):
         if self.dirty:
             self.save()
+
     def clear(self):
-        self.fp.unlink(missing_ok=True)
-        self.d = {**DEFAULT_STATS, "daily_stats": {}}
-        self._ensure_first_use_date()
+        with self._lock:
+            self.fp.unlink(missing_ok=True)
+            self.d = {**DEFAULT_STATS, "daily_stats": {}}
+            self._ensure_first_use_date()
 
     def record_translation(self, src, tgt):
         self.record_transcription(src)

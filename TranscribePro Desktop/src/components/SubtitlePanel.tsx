@@ -103,7 +103,7 @@ interface Props {
   streamControl?: React.ReactNode
 }
 
-export const SubtitlePanel: React.FC<Props> = ({
+export const SubtitlePanel: React.FC<Props> = React.memo(({
   entries, isRunning, streamType, transcribeOnly, copyProgress, onCopyProgress, onRetryTranslation, splitView, streamControl,
 }) => {
   const navigate = useNavigate()
@@ -1045,4 +1045,4 @@ export const SubtitlePanel: React.FC<Props> = ({
       )}
     </div>
   )
-}
+})

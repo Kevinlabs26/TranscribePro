@@ -515,8 +515,13 @@ const AppShell: React.FC = () => {
   // command so the running pipeline (re)attaches its streaming tap
   // without a session restart.
   useEffect(() => {
-    const handleLiveCaptions = (_event: Event) => {
-      sendCommand({ command: 'toggle_live_captions' })
+    const handleLiveCaptions = (event: Event) => {
+      const detail = (event as CustomEvent<boolean | undefined>).detail
+      sendCommand(
+        typeof detail === 'boolean'
+          ? { command: 'toggle_live_captions', enabled: detail }
+          : { command: 'toggle_live_captions' },
+      )
     }
     window.addEventListener('live-captions-toggle', handleLiveCaptions)
     return () => window.removeEventListener('live-captions-toggle', handleLiveCaptions)
