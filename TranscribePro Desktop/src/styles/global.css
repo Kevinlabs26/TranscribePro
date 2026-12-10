@@ -2109,6 +2109,60 @@ button, input, select, textarea {
 .console-subtitles--split > .subtitle-panel { min-width: 0; }
 .console-subtitles--split .sp-header-top { flex-wrap: wrap; }
 .console-subtitles--split .sp-toolbar--inline { order: 1; flex-basis: 100%; }
+.sp-header--split { padding: 6px 10px; }
+.sp-split-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-height: 28px;
+  min-width: 0;
+}
+.sp-split-left {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.sp-split-left .sp-stream-detail { flex-basis: 100%; }
+.sp-split-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.stb-btn--icon {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+}
+.stb-btn--compact { height: 26px; padding: 0 8px; font-size: 12px; }
+.sp-header-copy--compact { height: 26px; padding: 0 8px; font-size: 12px; }
+.stb-search--split { width: 112px; height: 26px; font-size: 12px; }
+.sp-pop-full { grid-column: 1 / -1; min-width: 0; }
+.sp-pop-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sp-pop-divider { height: 1px; background: var(--border); margin: 2px 0; }
+.sp-pop-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sp-pop-action {
+  padding: 5px 10px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all var(--fast);
+}
+.sp-pop-action:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: var(--text-main); }
+.sp-pop-action:disabled { opacity: 0.35; cursor: default; }
+.sp-pop-action--danger { color: var(--red); border-color: rgba(239, 68, 68, 0.3); }
+.sp-pop-action--danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.12); color: var(--red); }
 .sp-stream-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding-top: 6px; }
 .sp-stream-control, .sp-stream-state { display: inline-flex; align-items: center; gap: 6px; }
 .sp-stream-control { flex-shrink: 0; }

@@ -17,6 +17,7 @@ import type { Direction, SubtitleEntry, SubtitleCopyProgress } from '../types'
 import { SearchIcon, LockIcon, UnlockIcon, MicEmptyIcon } from './Icons'
 import { EmptyState } from './EmptyState'
 import { SubtitleSummaryMarkdown } from './SubtitleSummaryMarkdown'
+import { SubtitleSplitHeader } from './SubtitleSplitHeader'
 import { useTranslation } from '../i18n'
 import { api } from '../api/client'
 import { colorOptions } from '../shared/constants'
@@ -645,6 +646,63 @@ export const SubtitlePanel: React.FC<Props> = ({
 
   return (
     <div className="subtitle-panel" role={splitView ? 'region' : undefined} aria-label={splitView ? title : undefined}>
+      {splitView ? (
+        <SubtitleSplitHeader
+          title={title}
+          displayedCount={displayedReal.length}
+          streamControl={streamControl}
+          search={search}
+          showSearch={showSearch}
+          onSearchChange={setSearch}
+          onShowSearchChange={setShowSearch}
+          frozen={frozen}
+          onToggleFreeze={() => {
+            const next = !frozen
+            setFrozen(next)
+            if (!next) {
+              stickToBottomRef.current = true
+              requestAnimationFrame(() => scrollToBottom(true))
+            }
+          }}
+          copyAllDisabled={(isFiltered ? displayedReal : ready).length === 0}
+          copyAllTitle={isFiltered
+            ? t('subtitle.copy_all_hint', 'Copy all visible subtitles')
+            : t('subtitle.copy_session_hint', 'Copy all finalized subtitles in this session')}
+          onCopyAll={() => { void copyBatch(isFiltered ? displayedReal : ready, !isFiltered) }}
+          newCount={newEntries.length}
+          onCopyNew={() => { void copyBatch(newEntries, true) }}
+          hasRealEntries={hasRealEntries}
+          onClear={() => window.dispatchEvent(new CustomEvent('subtitle-clear', { detail: { direction: streamType } }))}
+          moreRef={moreRef}
+          morePopupRef={morePopupRef}
+          onToggleMore={fitMoreMenu}
+          mode={mode}
+          onModeChange={(value) => {
+            setMode(value)
+            updateSubtitleSetting({ subtitle_mode: modeToSetting(value) })
+          }}
+          fontSize={fontSize}
+          onAdjustFontSize={adjustFs}
+          textColor={textColor}
+          colorOptions={COLOR_OPTS}
+          onTextColorChange={(color) => {
+            setTextColor(color)
+            updateSubtitleSetting({ subtitle_color: color })
+          }}
+          spkFilter={spkFilter}
+          speakerIds={speakerIds}
+          streamType={streamType}
+          onSpkFilterChange={setSpkFilter}
+          limit={limit}
+          onLimitChange={setLimit}
+          mergeLevel={mergeLevel}
+          onMergeLevelChange={(value) => {
+            setMergeLevel(value)
+            try { localStorage.setItem(MERGE_LS_KEY, value) } catch { /* ignore */ }
+          }}
+          onExport={handleExport}
+        />
+      ) : (
       <div className="sp-header">
         <div
           className="sp-header-top"
@@ -859,6 +917,7 @@ export const SubtitlePanel: React.FC<Props> = ({
         </div>
         {streamControl && <div className="sp-stream-row">{streamControl}</div>}
       </div>
+      )}
 
       <div className={`sp-content${summary ? ' sp-content--with-summary' : ''}`}>
         {!hasRealEntries ? (
