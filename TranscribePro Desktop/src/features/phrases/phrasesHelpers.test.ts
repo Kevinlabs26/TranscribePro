@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest'
+import { extractStepGroups, filterPhrases, groupPhrasesByStep } from './helpers'
+import type { PhraseItem } from './types'
+
+const SAMPLE: PhraseItem[] = [
+  {
+    id: 1, category_id: 10, category_name: '开场', step_group: '第1步',
+    source_text: '你好', target_text: 'Bonjour', target_lang: 'fr', favorite: true, sort_order: 1, use_count: 3,
+  },
+  {
+    id: 2, category_id: 20, category_name: '告别', step_group: '第2步',
+    source_text: '再见', target_text: 'Goodbye', target_lang: 'en', favorite: false, sort_order: 2, use_count: 1,
+  },
+]
+
+describe('phrase helpers', () => {
+  it('filters by category, favorite, language, and search query', () => {
+    expect(filterPhrases(SAMPLE, { category: 'all', targetLang: '', query: '' })).toHaveLength(2)
+    expect(filterPhrases(SAMPLE, { category: 'favorites', targetLang: '', query: '' }).map(i => i.id)).toEqual([1])
+    expect(filterPhrases(SAMPLE, { category: 20, targetLang: '', query: '' }).map(i => i.id)).toEqual([2])
+    expect(filterPhrases(SAMPLE, { category: 'all', targetLang: 'fr', query: '' }).map(i => i.id)).toEqual([1])
+    expect(filterPhrases(SAMPLE, { category: 'all', targetLang: '', query: 'good' }).map(i => i.id)).toEqual([2])
+  })
+
+  it('groups phrases by step and extracts unique step names', () => {
+    const groups = groupPhrasesByStep(SAMPLE)
+    expect(groups.map(g => g.step)).toEqual(['第1步', '第2步'])
+    expect(extractStepGroups(SAMPLE)).toEqual(['第1步', '第2步'])
+  })
+})

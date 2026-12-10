@@ -14,7 +14,7 @@ import { useTranslation } from '../i18n'
 import type { Direction, SubtitleEntry, SubtitleCopyProgress, WSEvent, TranslationResult, StatusData, ErrorData, SessionEndedData, AsrPartialData, MeetingBrief, SpeechOutputData, AppSettings } from '../types'
 import {
   EarIcon, MessageIcon, SwapIcon,
-  PlayIcon, StopIcon, CloseIcon, SlidersIcon, SettingsIcon, SplitViewIcon, KeyboardIcon,
+  PlayIcon, StopIcon, CloseIcon, SlidersIcon, SettingsIcon, SplitViewIcon, KeyboardIcon, ChatIcon,
 } from '../components/Icons'
 import { languageOptions } from '../shared/constants'
 import { SCENE_ORDER, getScene, sceneSettingsPatch, type SceneId } from '../shared/scenes'
@@ -23,6 +23,7 @@ import { ToastStack, type ToastItem } from '../components/Toast'
 import { OutputVolumeControl } from '../components/OutputVolumeControl'
 import { ReceivePlaybackBar } from '../components/ReceivePlaybackBar'
 import { VolumeMeter } from '../components/VolumeMeter'
+import { PhraseDrawer } from '../features/phrases/PhraseDrawer'
 import { classifyError, isRecoveredByTranslation } from '../shared/errorMap'
 import { countRealSubtitles, resolveResumeActionMode, type ResumableSession } from '../shared/sessionResume'
 import { shouldWarnReceiveLoopback } from '../shared/receivePlayback'
@@ -85,6 +86,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const [virtualCableDetected, setVirtualCableDetected] = useState<boolean | null>(null)
   const [testingOutput, setTestingOutput] = useState(false)
   const [typedOpen, setTypedOpen] = useState(false)
+  const [phraseDrawerOpen, setPhraseDrawerOpen] = useState(false)
   const [typedDraft, setTypedDraft] = useState('')
   const [typedSubmitting, setTypedSubmitting] = useState(false)
   const [typedAccepted, setTypedAccepted] = useState(false)
@@ -885,6 +887,12 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             }}>
             <KeyboardIcon size={16} />
           </button>
+          <button type="button" className="ctrl-option-summary ctrl-typing-toggle"
+            aria-label={t('sidebar.phrases', 'Phrases')} title={t('sidebar.phrases', 'Phrases')}
+            aria-expanded={phraseDrawerOpen}
+            onClick={() => setPhraseDrawerOpen((open) => !open)}>
+            <ChatIcon size={16} />
+          </button>
           {(() => {
             const currentResumeMode = resumeModeFor(streamType)
             if (running || stopping || currentResumeMode === 'fresh') {
@@ -1282,6 +1290,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           />
         ))}
       </div>
+      <PhraseDrawer open={phraseDrawerOpen} onClose={() => setPhraseDrawerOpen(false)} />
     </div>
   )
 }

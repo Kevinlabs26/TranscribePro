@@ -28,6 +28,7 @@ from core.gemini_live_client import GeminiLiveClient, GeminiLiveError
 from core.gemini_live_playback import GeminiLivePlaybackRelay
 from core.gemini_live_protocol import float32_to_pcm16_bytes, resolve_effective_live_model, resolve_gemini_api_key
 from core.history import history_manager
+from core.phrases import phrase_player
 from core.recorder import AudioRecorder
 from core.stats import stats_manager
 from core.zh_normalize import normalize_chinese_text
@@ -193,7 +194,7 @@ class GeminiLivePipeline:
     def _on_capture_chunk(self, samples: np.ndarray):
         if self._stopping or self._loop is None:
             return
-        mute_echo = self.direction.value == "send" and self.playback and self.playback.blocks_microphone()
+        mute_echo = self.direction.value == "send" and ((self.playback and self.playback.blocks_microphone()) or phrase_player.is_playing_to_call())
         chunk = np.zeros_like(samples) if mute_echo else samples
         chunk = self._noise_gate.filter_chunk(chunk)
         self._pcm_accumulator, frames = split_pcm16_chunks(

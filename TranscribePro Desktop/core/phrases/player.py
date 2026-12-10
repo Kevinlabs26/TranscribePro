@@ -1,0 +1,154 @@
+"""Serialized Phrasebook audio synthesis, disk caching, and conflict-free playback."""
+
+import asyncio
+import hashlib
+import os
+from pathlib import Path
+from typing import Optional
+
+from loguru import logger
+
+from config import DATA_DIR, settings
+from core.audio_capture import AudioPlayback
+from core.tts_engine import tts_manager
+
+_MAX_CACHE_FILES = 500
+
+
+def _cache_dir() -> Path:
+    override = os.environ.get("TRANSCRIBEPRO_DATA_DIR")
+    base = Path(override).resolve() if override else DATA_DIR
+    return base / "data" / "phrase_cache"
+
+
+def _resolve_engine_and_voice(target_lang: str) -> tuple[str, str]:
+    if settings.offline_mode:
+        return "local", "sapi"
+    engine = settings.tts_engine
+    lang_prefix = (target_lang or "").lower().replace("_", "-").split("-")[0]
+    if engine == "google" and lang_prefix != "fr":
+        engine = "edge"
+    if engine == "google":
+        return "google", settings.tts_google_voice
+    if engine == "openai":
+        return "openai", f"{settings.tts_openai_model}:{settings.tts_openai_voice}"
+    if engine == "edge":
+        return "edge", settings.tts_voice_edge
+    return engine, "default"
+
+
+class PhrasePlayer:
+    """Arbitrates Phrasebook playback against live SEND speech so both never collide."""
+
+    def __init__(self):
+        self._lock = asyncio.Lock()
+        self._active_playback: Optional[AudioPlayback] = None
+        self._playing_to_call = False
+        self._call_seq = 900_000_000
+
+    def is_playing_to_call(self) -> bool:
+        return self._playing_to_call
+
+    @staticmethod
+    def _cache_path(engine: str, voice: str, target_lang: str, text: str) -> Path:
+        digest = hashlib.sha256(f"{engine}|{voice}|{target_lang}|{text}".encode("utf-8")).hexdigest()[:24]
+        return _cache_dir() / f"{digest}.audio"
+
+    @staticmethod
+    def _prune_cache(cache_dir: Path) -> None:
+        files = sorted(cache_dir.glob("*.audio"), key=lambda p: p.stat().st_mtime)
+        for stale in files[: max(0, len(files) - _MAX_CACHE_FILES)]:
+            stale.unlink(missing_ok=True)
+
+    async def _synthesize_cached(self, text: str, target_lang: str) -> tuple[bytes, bool]:
+        engine, voice = _resolve_engine_and_voice(target_lang)
+        cache_file = self._cache_path(engine, voice, target_lang, text)
+        if cache_file.is_file():
+            try:
+                cached = cache_file.read_bytes()
+                if cached:
+                    return cached, True
+            except OSError:
+                pass
+        audio, _mime = await tts_manager.synthesize(text, language=target_lang, engine=engine)
+        try:
+            cache_dir = cache_file.parent
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp = cache_file.with_suffix(".tmp")
+            tmp.write_bytes(audio)
+            tmp.replace(cache_file)
+            self._prune_cache(cache_dir)
+        except OSError as exc:
+            logger.debug("Phrase cache write skipped: {}", exc)
+        return audio, False
+
+    @staticmethod
+    def _emit_send_subtitle(phrase: dict) -> None:
+        from core.pipeline import translation_manager
+
+        translation_manager.emit("translation", {
+            "direction": "send",
+            "sentence_id": phrase.get("_seq_id", 1),
+            "source_text": phrase.get("source_text") or phrase.get("target_text") or "",
+            "text": phrase.get("target_text") or phrase.get("source_text") or "",
+            "is_final": True,
+            "speaker_id": 2,
+            "input_kind": "typed",
+        })
+
+    async def stop(self) -> None:
+        playback = self._active_playback
+        if playback is not None:
+            playback.abort()
+        self._playing_to_call = False
+
+    async def play_phrase(
+        self,
+        phrase: dict,
+        *,
+        mode: str = "send",
+        output_device: Optional[str] = None,
+        interrupt: bool = True,
+    ) -> dict:
+        text = (phrase.get("target_text") or "").strip() or (phrase.get("source_text") or "").strip()
+        if not text:
+            raise ValueError("Phrase text cannot be empty.")
+        lang = (phrase.get("target_lang") or "en").strip()
+        if interrupt and self._active_playback is not None:
+            self._active_playback.abort()
+
+        async with self._lock:
+            audio, cached = await self._synthesize_cached(text, lang)
+            if mode == "preview":
+                dev = output_device or settings.receive_tts_output_device or "system"
+                playback = AudioPlayback(dev, role="receive")
+                playback.check_device()
+                self._active_playback = playback
+                try:
+                    await playback.play_async(audio)
+                finally:
+                    if self._active_playback is playback:
+                        self._active_playback = None
+                return {"status": "ok", "cached": cached, "mode": mode}
+
+            from core.pipeline import translation_manager
+
+            if interrupt and translation_manager.send_pipeline is not None:
+                await translation_manager.send_pipeline.cancel_speech()
+            dev = output_device or settings.last_send_output_device or "default"
+            playback = AudioPlayback(dev)
+            playback.check_device()
+            self._active_playback = playback
+            self._call_seq += 1
+            self._emit_send_subtitle({**phrase, "_seq_id": self._call_seq})
+            self._playing_to_call = True
+            try:
+                await playback.play_async(audio)
+            finally:
+                self._playing_to_call = False
+                if self._active_playback is playback:
+                    self._active_playback = None
+            return {"status": "ok", "cached": cached, "mode": mode}
+
+
+phrase_player = PhrasePlayer()

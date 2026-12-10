@@ -23,6 +23,7 @@ import { ConsolePage } from './pages/ConsolePage'
 import { HistoryPage } from './pages/HistoryPage'
 import { RecordingsPage } from './pages/RecordingsPage'
 import { GlossaryPage } from './pages/GlossaryPage'
+import { PhrasesPage } from './features/phrases/PhrasesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { AppUpdateNotice } from './components/AppUpdateNotice'
 import { ByoSupportPage } from './pages/ByoSupportPage'
@@ -36,7 +37,7 @@ import {
 } from './shared/speechStatusBuffer'
 import { isResumeDivider, type ResumableSession } from './shared/sessionResume'
 import {
-  BookIcon, LogoIcon, RecordIcon, HistoryIcon, SettingsIcon,
+  BookIcon, ChatIcon, LogoIcon, RecordIcon, HistoryIcon, SettingsIcon,
   ChartIcon, MicIcon, MinusIcon, MaximizeIcon, CloseIcon, RefreshIcon,
 } from './components/Icons'
 import { useWebSocket } from './hooks/useWebSocket'
@@ -83,6 +84,7 @@ const PRIMARY_NAV: NavItem[] = [
   },
   { key: 'history', path: '/history', icon: HistoryIcon, label: 'History' },
   { key: 'glossary', path: '/glossary', icon: BookIcon, label: 'Glossary' },
+  { key: 'phrases', path: '/phrases', icon: ChatIcon, label: 'Phrases' },
   { key: 'recordings', path: '/recordings', icon: RecordIcon, label: 'Recordings' },
   { key: 'stats', path: '/stats', icon: ChartIcon, label: 'Stats' },
 ]
@@ -708,6 +710,7 @@ const AppShell: React.FC = () => {
             <Route path="/send" element={<ConsolePage {...consoleProps} streamType="send" />} />
             <Route path="/recordings" element={pageShell(<RecordingsPage />)} />
             <Route path="/glossary" element={pageShell(<GlossaryPage />)} />
+            <Route path="/phrases" element={pageShell(<PhrasesPage />)} />
             <Route path="/history" element={pageShell(<HistoryPage />)} />
             <Route path="/stats" element={pageShell(<StatsPage />)} />
             <Route path="/settings" element={<SettingsPage />} />
@@ -733,11 +736,19 @@ import { SubtitleWindowPage } from './pages/SubtitleWindowPage'
 const AppContent: React.FC = () => {
   const location = useLocation()
   const isSubtitle = Boolean(matchPath('/subtitle', location.pathname))
+  const isPhrasesPopout = Boolean(matchPath('/phrases-popout', location.pathname))
 
   if (isSubtitle) {
     return (
       <Routes>
         <Route path="/subtitle" element={<SubtitleWindowPage />} />
+      </Routes>
+    )
+  }
+  if (isPhrasesPopout) {
+    return (
+      <Routes>
+        <Route path="/phrases-popout" element={<PhrasesPage popout />} />
       </Routes>
     )
   }

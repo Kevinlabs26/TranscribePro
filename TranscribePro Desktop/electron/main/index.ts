@@ -25,6 +25,7 @@ import { APP_DISPLAY_NAME } from '../../src/shared/product'
 import { trayManager } from './tray'
 import { hotkeyManager } from './hotkeys'
 import { subtitleWindowManager } from './subtitle-window'
+import { phraseWindowManager } from './phrase-window'
 import { setupAutoUpdater } from './updater'
 import { getCompletedUpdate, recordLaunchedVersion } from './update-completion'
 import {
@@ -187,6 +188,15 @@ function setupIPC(): void {
   })
   ipcMain.on('close-subtitle-window', (event) => {
     if (isTrustedWindowSender(event) && subtitleWindowManager.owns(event.sender)) subtitleWindowManager.destroy()
+  })
+  ipcMain.on('toggle-phrase-window', (event) => {
+    if (isTrustedWindowSender(event)) phraseWindowManager.toggle()
+  })
+  ipcMain.on('close-phrase-window', (event) => {
+    if (isTrustedWindowSender(event) && phraseWindowManager.owns(event.sender)) phraseWindowManager.destroy()
+  })
+  ipcMain.on('phrase-window-always-on-top', (event, flag: boolean) => {
+    if (isTrustedWindowSender(event) && typeof flag === 'boolean') phraseWindowManager.setAlwaysOnTop(flag)
   })
 
  // Floating window font size
@@ -400,6 +410,7 @@ app.on('before-quit', (event) => {
 
  // Close
   subtitleWindowManager.destroy()
+  phraseWindowManager.destroy()
 
   // Stop Python Daemon
   await pythonDaemon.stop()

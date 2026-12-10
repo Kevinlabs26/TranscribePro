@@ -52,6 +52,15 @@ const api = {
   closeSubtitleWindow: () => {
     ipcRenderer.send('close-subtitle-window')
   },
+  togglePhraseWindow: () => {
+    ipcRenderer.send('toggle-phrase-window')
+  },
+  closePhraseWindow: () => {
+    ipcRenderer.send('close-phrase-window')
+  },
+  setPhraseWindowAlwaysOnTop: (flag: boolean) => {
+    ipcRenderer.send('phrase-window-always-on-top', flag)
+  },
   /** SettingsFloating window font size */
   setSubtitleFontSize: (size: number) => {
     ipcRenderer.send('subtitle-font-size', size)

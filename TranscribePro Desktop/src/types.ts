@@ -293,6 +293,9 @@ export interface ElectronAPI {
   requestFloatingSubtitles: () => void
   toggleSubtitleWindow: () => void
   closeSubtitleWindow: () => void
+  togglePhraseWindow?: () => void
+  closePhraseWindow?: () => void
+  setPhraseWindowAlwaysOnTop?: (flag: boolean) => void
   setSubtitleFontSize: (size: number) => void
   setSubtitleIgnoreMouse: (ignore: boolean) => void
   sendSubtitleSettings: (data: Record<string, unknown>) => void

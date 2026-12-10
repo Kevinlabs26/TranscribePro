@@ -379,9 +379,17 @@ class AudioTranslationPipeline:
         })
         logger.info(f"Pipeline {self.direction.value} stopped.")
 
+    def _should_duck_send_mic(self) -> bool:
+        from core.phrases import phrase_player
+
+        return self.direction == PipelineDirection.SEND and (
+            (self.playback is not None and self.playback.blocks_microphone())
+            or phrase_player.is_playing_to_call()
+        )
+
     def _feed_vad(self, data):
         # Feed silence during playback so previously captured speech can finish its normal pause.
-        self.vad.process_audio(np.zeros_like(data) if self.playback.blocks_microphone() else data)
+        self.vad.process_audio(np.zeros_like(data) if self._should_duck_send_mic() else data)
 
     def _on_speech_segment(self, segment):
         segment.ready_at = time.monotonic()
@@ -454,7 +462,7 @@ class AudioTranslationPipeline:
         s = self._streaming
         if s is None or not s.available or self._stopping:
             return
-        if self.direction == PipelineDirection.SEND and self.playback and self.playback.blocks_microphone():
+        if self._should_duck_send_mic():
             return
         try:
             text = s.feed(data)

@@ -170,6 +170,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="TranscribePro Backend", lifespan=lifespan)
+from core.phrases import phrase_router as _phrase_router, phrase_store as _phrase_store
+app.include_router(_phrase_router)
 app.add_middleware(CORSMiddleware,
     # Packaged renderer uses file:// (reported as null by some Chromium
     # versions); development uses only the fixed Vite port.
@@ -1983,6 +1985,7 @@ async def shutdown():
     from core.stats import stats_manager
     history_manager.flush()
     stats_manager.flush()
+    _phrase_store.close_all()
     from core.database import close_all
     close_all()
     asyncio.get_running_loop().call_later(0.5, os._exit, 0)

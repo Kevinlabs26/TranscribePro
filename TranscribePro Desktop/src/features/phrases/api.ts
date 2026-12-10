@@ -1,0 +1,66 @@
+import { DAEMON_BASE } from '../../shared/constants'
+import type { PhraseCategory, PhraseDraft, PhraseItem, PhrasePlayMode } from './types'
+
+function daemonHeaders(): Record<string, string> {
+  const token = window.electronAPI?.getDaemonToken?.()
+    ?? (window.electronAPI as { daemonToken?: string } | undefined)?.daemonToken
+    ?? ''
+  return token ? { 'X-TranscribePro-Token': token } : {}
+}
+
+async function phraseRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${DAEMON_BASE}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...daemonHeaders(), ...(init.headers as Record<string, string> | undefined) },
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(String((data as { error?: string }).error || `Request failed (${res.status})`))
+  }
+  return res.json() as Promise<T>
+}
+
+export const phrasesApi = {
+  listCategories: () => phraseRequest<{ categories: PhraseCategory[] }>('/api/phrases/categories'),
+  createCategory: (name: string) =>
+    phraseRequest<{ category: PhraseCategory }>('/api/phrases/categories', { method: 'POST', body: JSON.stringify({ name }) }),
+  renameCategory: (id: number, name: string) =>
+    phraseRequest<{ category: PhraseCategory }>(`/api/phrases/categories/${id}`, { method: 'PUT', body: JSON.stringify({ name }) }),
+  deleteCategory: (id: number) =>
+    phraseRequest<{ status: string }>(`/api/phrases/categories/${id}`, { method: 'DELETE' }),
+
+  listPhrases: () => phraseRequest<{ phrases: PhraseItem[] }>('/api/phrases'),
+  createPhrase: (draft: PhraseDraft) =>
+    phraseRequest<{ phrase: PhraseItem }>('/api/phrases', { method: 'POST', body: JSON.stringify(draft) }),
+  updatePhrase: (id: number, draft: Partial<PhraseDraft>) =>
+    phraseRequest<{ phrase: PhraseItem }>(`/api/phrases/${id}`, { method: 'PUT', body: JSON.stringify(draft) }),
+  deletePhrase: (id: number) =>
+    phraseRequest<{ status: string }>(`/api/phrases/${id}`, { method: 'DELETE' }),
+
+  translateDraft: (source_text: string, target_lang: string, source_lang = 'zh') =>
+    phraseRequest<{ translated_text: string }>('/api/phrases/translate', {
+      method: 'POST',
+      body: JSON.stringify({ source_text, source_lang, target_lang }),
+    }),
+
+  playPhrase: (id: number, mode: PhrasePlayMode, output_device?: string) =>
+    phraseRequest<{ status: string; cached: boolean; mode: PhrasePlayMode }>(`/api/phrases/${id}/play`, {
+      method: 'POST',
+      body: JSON.stringify(output_device ? { mode, output_device, interrupt: true } : { mode, interrupt: true }),
+    }),
+
+  stopPlayback: () =>
+    phraseRequest<{ status: string }>('/api/phrases/stop', { method: 'POST' }),
+
+  exportText: async (format: 'json' | 'csv'): Promise<string> => {
+    const res = await fetch(`${DAEMON_BASE}/api/phrases/export?format=${format}`, { headers: daemonHeaders() })
+    if (!res.ok) throw new Error(`Export failed (${res.status})`)
+    return res.text()
+  },
+
+  importText: (content: string, mode: 'skip' | 'merge' | 'replace' = 'merge') =>
+    phraseRequest<{ added: number; updated: number; skipped: number; imported: number }>('/api/phrases/import', {
+      method: 'POST',
+      body: JSON.stringify({ content, format: 'auto', mode }),
+    }),
+}
