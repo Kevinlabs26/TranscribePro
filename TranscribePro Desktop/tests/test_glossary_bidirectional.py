@@ -86,7 +86,7 @@ def test_csv_json_and_text_import_export_roundtrip(tmp_path, monkeypatch):
     mgr.add_term({"source": "CPU", "target": "处理器", "sourceLang": "en", "targetLang": "zh"})
 
     csv_body = mgr.export_csv()
-    assert "source,target,sourceLang,targetLang,bidirectional" in csv_body
+    assert "原文 (source),译文 (target),源语言 (sourceLang),目标语言 (targetLang),双向互译 (bidirectional)" in csv_body
     assert "GPU,显卡,en,zh,true" in csv_body
     assert "CPU,处理器,en,zh,false" in csv_body
 
@@ -105,6 +105,29 @@ def test_csv_json_and_text_import_export_roundtrip(tmp_path, monkeypatch):
     plain_result = reimported.import_from_text("苹果 <-> pomme\n香蕉 ↔ banane\n", fmt="csv", mode="replace")
     assert plain_result["added"] == 2
     assert all(item.get("bidirectional") is True for item in reimported.terms)
+
+
+def test_bilingual_headers_and_chinese_language_names_import(tmp_path, monkeypatch):
+    mgr = _new_manager(tmp_path, monkeypatch)
+    csv_text = (
+        "原文 (source),译文 (target),源语言 (sourceLang),目标语言 (targetLang),双向互译 (bidirectional)\n"
+        "原文/source,译文/target,源语言,目标语言,方向\n"
+        "source,target,sourceLang,targetLang\n"
+        "原文,译文\n"
+        "人工智能,intelligence artificielle,中文,法语,双向\n"
+        "你好,Salama,简体中文,马达加斯加语,true\n"
+        "谢谢,Asante,中文,斯瓦西里语,单向\n"
+        "source code,源代码,英语,中文,是\n"
+        "BrandX,品牌X,通用,全部,互译\n"
+    )
+    res = mgr.import_from_text(csv_text, fmt="csv", mode="replace")
+    assert res["added"] == 5
+    assert [t["source"] for t in mgr.terms] == ["人工智能", "你好", "谢谢", "source code", "BrandX"]
+    assert mgr.terms[0]["sourceLang"] == "zh" and mgr.terms[0]["targetLang"] == "fr" and mgr.terms[0]["bidirectional"] is True
+    assert mgr.terms[1]["sourceLang"] == "zh" and mgr.terms[1]["targetLang"] == "mg" and mgr.terms[1]["bidirectional"] is True
+    assert mgr.terms[2]["sourceLang"] == "zh" and mgr.terms[2]["targetLang"] == "sw" and "bidirectional" not in mgr.terms[2]
+    assert mgr.terms[3]["sourceLang"] == "en" and mgr.terms[3]["targetLang"] == "zh" and mgr.terms[3]["bidirectional"] is True
+    assert mgr.terms[4]["sourceLang"] == "" and mgr.terms[4]["targetLang"] == "" and mgr.terms[4]["bidirectional"] is True
 
 
 def test_server_bidirectional_bulk_toggle_and_import(tmp_path, monkeypatch):

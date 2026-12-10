@@ -12,9 +12,12 @@ from loguru import logger
 from config import DATA_DIR
 from core.cache import translation_cache
 from core.glossary_direction import (
+    BILINGUAL_CSV_HEADERS,
     collect_asr_source_terms,
     extract_text_terms,
+    is_glossary_header_row,
     iter_directed_terms,
+    normalize_glossary_lang,
     parse_bidirectional_flag,
 )
 
@@ -103,8 +106,8 @@ def _norm_term(t: dict, *, default_bidirectional: bool = False) -> Optional[Dict
     normalized: Dict[str, Any] = {
         "source": source,
         "target": target,
-        "sourceLang": _sanitize_term_text(t.get("sourceLang") or t.get("source_lang")),
-        "targetLang": _sanitize_term_text(t.get("targetLang") or t.get("target_lang")),
+        "sourceLang": normalize_glossary_lang(_sanitize_term_text(t.get("sourceLang") or t.get("source_lang"))),
+        "targetLang": normalize_glossary_lang(_sanitize_term_text(t.get("targetLang") or t.get("target_lang"))),
     }
     if parse_bidirectional_flag(t.get("bidirectional"), default=default_bidirectional):
         # Omit the key when false to stay compatible with existing 4-key dict comparisons.
@@ -128,14 +131,8 @@ def _row_to_term(row: List[str], *, default_bidirectional: bool = False) -> Opti
     if not row or len(row) < 2:
         return None
     cells = [c.strip() for c in row]
-    # Skip header
-    if cells[0].lower() in ("source", "src", "原文", "term") and cells[1].lower() in (
-        "target",
-        "tgt",
-        "译文",
-        "translation",
-        "译名",
-    ):
+    # Skip English, Chinese, or bilingual header rows
+    if is_glossary_header_row(cells):
         return None
     raw_bidirectional = cells[4] if len(cells) > 4 and cells[4] != "" else None
     return _norm_term(
@@ -355,7 +352,7 @@ class GlossaryManager:
     def export_csv(self) -> str:
         buf = io.StringIO()
         writer = csv.writer(buf, lineterminator="\n")
-        writer.writerow(["source", "target", "sourceLang", "targetLang", "bidirectional"])
+        writer.writerow(BILINGUAL_CSV_HEADERS)
         for t in self.terms:
             writer.writerow(
                 [

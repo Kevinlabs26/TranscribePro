@@ -1,6 +1,120 @@
 """Bidirectional term matching and parsing helpers for the glossary engine."""
 
+import re
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Tuple
+
+BILINGUAL_CSV_HEADERS = [
+    "原文 (source)",
+    "译文 (target)",
+    "源语言 (sourceLang)",
+    "目标语言 (targetLang)",
+    "双向互译 (bidirectional)",
+]
+
+_SOURCE_HEADER_TOKENS = frozenset({
+    "source", "src", "term", "original", "原文", "源词", "源文", "术语", "左侧",
+})
+_TARGET_HEADER_TOKENS = frozenset({
+    "target", "tgt", "translation", "translated", "译文", "译名", "翻译", "目标词", "目标文", "右侧",
+})
+_HEADER_SPLIT_RE = re.compile(r"[\s()（）/\[\]|,:：]+")
+
+_GLOSSARY_LANG_ALIASES: Dict[str, str] = {
+    "中文": "zh",
+    "简体中文": "zh",
+    "汉语": "zh",
+    "中文（简体）": "zh",
+    "中文(简体)": "zh",
+    "chinese": "zh",
+    "chinese (simplified)": "zh",
+    "英语": "en",
+    "英文": "en",
+    "english": "en",
+    "法语": "fr",
+    "法文": "fr",
+    "french": "fr",
+    "français": "fr",
+    "马达加斯加语": "mg",
+    "马拉加斯语": "mg",
+    "马语": "mg",
+    "malagasy": "mg",
+    "斯瓦西里语": "sw",
+    "斯瓦希里语": "sw",
+    "swahili": "sw",
+    "kiswahili": "sw",
+    "西班牙语": "es",
+    "西语": "es",
+    "spanish": "es",
+    "español": "es",
+    "德语": "de",
+    "德文": "de",
+    "german": "de",
+    "deutsch": "de",
+    "日语": "ja",
+    "日文": "ja",
+    "japanese": "ja",
+    "韩语": "ko",
+    "韩文": "ko",
+    "朝鲜语": "ko",
+    "korean": "ko",
+    "俄语": "ru",
+    "俄文": "ru",
+    "russian": "ru",
+    "葡萄牙语": "pt",
+    "葡语": "pt",
+    "portuguese": "pt",
+    "意大利语": "it",
+    "意语": "it",
+    "italian": "it",
+    "越南语": "vi",
+    "越语": "vi",
+    "vietnamese": "vi",
+    "泰语": "th",
+    "thai": "th",
+    "阿拉伯语": "ar",
+    "阿语": "ar",
+    "arabic": "ar",
+    "印地语": "hi",
+    "hindi": "hi",
+    "印尼语": "id",
+    "印度尼西亚语": "id",
+    "indonesian": "id",
+    "马来语": "ms",
+    "malay": "ms",
+    "土耳其语": "tr",
+    "turkish": "tr",
+    "荷兰语": "nl",
+    "dutch": "nl",
+    "波兰语": "pl",
+    "polish": "pl",
+    "通用": "",
+    "不限": "",
+    "全部": "",
+    "general": "",
+    "any": "",
+    "all": "",
+}
+
+
+def is_glossary_header_row(cells: List[str]) -> bool:
+    """Detect English, Chinese, or bilingual mixed header rows safely."""
+    if len(cells) < 2:
+        return False
+    src_tokens = [tok for tok in _HEADER_SPLIT_RE.split(cells[0].strip().lower()) if tok]
+    tgt_tokens = [tok for tok in _HEADER_SPLIT_RE.split(cells[1].strip().lower()) if tok]
+    return (
+        bool(src_tokens)
+        and bool(tgt_tokens)
+        and all(tok in _SOURCE_HEADER_TOKENS for tok in src_tokens)
+        and all(tok in _TARGET_HEADER_TOKENS for tok in tgt_tokens)
+    )
+
+
+def normalize_glossary_lang(clean_value: str) -> str:
+    """Normalize Chinese or English language names into canonical language codes."""
+    if not clean_value:
+        return ""
+    return _GLOSSARY_LANG_ALIASES.get(clean_value.strip().lower(), clean_value)
 
 _TRUTHY_DIRECTION_TOKENS = frozenset({
     "true", "1", "yes", "y", "on", "both", "bidirectional", "bi", "<->", "↔", "是", "双向", "互译",

@@ -134,6 +134,9 @@ export const GlossaryMoreMenu: React.FC<GlossaryMoreMenuProps> = ({
           >
             {t('glossary.import', 'Import')}
           </button>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.3 }}>
+            {t('glossary.import_formats_hint', 'Supports CSV / TSV / JSON / TXT (Google Sheets compatible)')}
+          </span>
 
           <div style={DIVIDER_STYLE} />
           <span style={SECTION_LABEL_STYLE}>{t('glossary.section_export', 'Export')}</span>

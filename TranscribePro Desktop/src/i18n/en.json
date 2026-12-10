@@ -264,6 +264,7 @@
   "glossary.section_export": "Export",
   "glossary.section_manage": "Batch actions",
   "glossary.clear_selection": "Cancel selection",
+  "glossary.import_formats_hint": "Supports CSV / TSV / JSON / TXT (Google Sheets compatible)",
   "history.action_status_aria": "Action status",
   "history.actions_done_n": "{n} done",
   "history.actions_empty": "No action items yet. Generate a meeting brief first — action items are extracted from that session.",

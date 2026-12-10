@@ -264,6 +264,7 @@
   "glossary.section_export": "エクスポート",
   "glossary.section_manage": "一括操作",
   "glossary.clear_selection": "選択解除",
+  "glossary.import_formats_hint": "CSV / TSV / JSON / TXT 対応（Google スプレッドシート互換）",
   "history.action_status_aria": "アクションの状態",
   "history.actions_done_n": "完了 {n} 件",
   "history.actions_empty": "アクション項目はまだありません。まず会議ブリーフを生成してください。セッションからアクション項目が抽出されます。",
