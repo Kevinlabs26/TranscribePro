@@ -147,6 +147,7 @@ export const GlossaryMoreMenu: React.FC<GlossaryMoreMenuProps> = ({
               type="button"
               className="hp-btn hp-btn--exp"
               style={{ ...COMPACT_BTN_STYLE, flex: 1 }}
+              title={t('glossary.import_formats_hint', 'CSV / TSV / JSON / TXT')}
               onClick={() => {
                 setOpen(false)
                 fileInputRef.current?.click()
@@ -167,9 +168,6 @@ export const GlossaryMoreMenu: React.FC<GlossaryMoreMenuProps> = ({
               {t('glossary.open_template', 'Template ↗')}
             </button>
           </div>
-          <span style={{ fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.2 }}>
-            {t('glossary.import_formats_hint', 'CSV / TSV / JSON / TXT')}
-          </span>
 
           <div style={DIVIDER_STYLE} />
           <span style={SECTION_LABEL_STYLE}>{t('glossary.section_export', 'Export')}</span>
