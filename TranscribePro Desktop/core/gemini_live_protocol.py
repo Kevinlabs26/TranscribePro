@@ -31,25 +31,11 @@ def resolve_effective_live_model(model: str, source_lang: str, target_lang: str)
     return selected
 
 _ASR_LOCALE_MAP = {
-    "zh-Hans": "cmn-Hans-CN",
-    "zh-Hant": "yue-Hant-HK",
-    "en": "en-US",
-    "fr": "fr-FR",
-    "ja": "ja-JP",
-    "ko": "ko-KR",
-    "es": "es-US",
-    "de": "de-DE",
-    "ru": "ru-RU",
-    "it": "it-IT",
-    "pt-BR": "pt-BR",
-    "pt-PT": "pt-PT",
-    "vi": "vi-VN",
-    "th": "th-TH",
-    "ar": "ar-EG",
-    "id": "id-ID",
-    "hi": "hi-IN",
-    "nl": "nl-NL",
-    "tr": "tr-TR", "pl": "pl-PL", "uk": "uk-UA",
+    "zh-Hans": "cmn-Hans-CN", "zh-Hant": "yue-Hant-HK", "en": "en-US",
+    "fr": "fr-FR", "ja": "ja-JP", "ko": "ko-KR", "es": "es-US",
+    "de": "de-DE", "ru": "ru-RU", "it": "it-IT", "pt-BR": "pt-BR", "pt-PT": "pt-PT",
+    "vi": "vi-VN", "th": "th-TH", "ar": "ar-EG", "id": "id-ID",
+    "hi": "hi-IN", "nl": "nl-NL", "tr": "tr-TR", "pl": "pl-PL", "uk": "uk-UA",
     "fil": "fil-PH", "ro": "ro-RO", "bg": "bg-BG", "hu": "hu-HU",
     "el": "el-GR", "sr": "sr-RS", "sk": "sk-SK", "he": "he-IL",
     "hr": "hr-HR", "lt": "lt-LT", "ka": "ka-GE", "hy": "hy-AM",
@@ -58,27 +44,24 @@ _ASR_LOCALE_MAP = {
 _CJK_BOUNDARY_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
 
 
+_EXACT_LANG_CODE_MAP = {
+    "zh": "zh-Hans", "zh-cn": "zh-Hans", "zh-hans": "zh-Hans",
+    "zh-tw": "zh-Hant", "zh-hk": "zh-Hant", "zh-hant": "zh-Hant",
+    "pt": "pt-BR",
+    "mg": "mg", "mg-mg": "mg",
+    "sw": "sw", "sw-tz": "sw", "sw-ke": "sw",
+    "tl": "fil", "fil": "fil", "fil-ph": "fil",
+    "iw": "he", "he": "he", "he-il": "he",
+}
+
+
 def normalize_gemini_lang_code(code: str) -> str:
     """Normalize TranscribePro language codes into BCP-47 tags for Gemini Live."""
     raw = str(code or "").strip().replace("_", "-")
     lowered = raw.lower()
     if not lowered or lowered == "auto":
         return "auto"
-    if lowered in ("zh", "zh-cn", "zh-hans"):
-        return "zh-Hans"
-    if lowered in ("zh-tw", "zh-hk", "zh-hant"):
-        return "zh-Hant"
-    if lowered == "pt":
-        return "pt-BR"
-    if lowered in ("mg", "mg-mg"):
-        return "mg"
-    if lowered in ("sw", "sw-tz", "sw-ke"):
-        return "sw"
-    if lowered in ("tl", "fil", "fil-ph"):
-        return "fil"
-    if lowered in ("iw", "he", "he-il"):
-        return "he"
-    return raw
+    return _EXACT_LANG_CODE_MAP.get(lowered, raw)
 
 
 def to_gemini_asr_locale(code: str) -> str | None:
@@ -120,14 +103,20 @@ def _language_constraint(target_lang: str) -> str:
     return _LANGUAGE_CONSTRAINTS.get(base, "")
 
 
-def build_interpreter_instruction(source_lang: str, target_lang: str, glossary_prompt: str = "") -> str:
+def build_interpreter_instruction(
+    source_lang: str, target_lang: str, glossary_prompt: str = "", *, strict_language: bool = True,
+) -> str:
     """Build strict simultaneous interpreter instructions for Gemini Live."""
-    src_tag = normalize_gemini_lang_code(source_lang)
-    tgt_tag = normalize_gemini_lang_code(target_lang)
+    src_tag, tgt_tag = normalize_gemini_lang_code(source_lang), normalize_gemini_lang_code(target_lang)
     src_desc = "the speaker's detected language" if src_tag == "auto" else src_tag
+    lock_suffix = (
+        f" Treat input speech strictly as {src_tag}; NEVER switch to any third language."
+        if strict_language and src_tag != "auto"
+        else (" NEVER switch to any other language." if strict_language else "")
+    )
     instruction = (
         f"ROLE: Strict simultaneous interpreter from {src_desc} into {tgt_tag}.\n"
-        f"1. Listen carefully and output ONLY the natural, idiomatic {tgt_tag} translation.\n"
+        f"1. Listen carefully and output ONLY the natural, idiomatic {tgt_tag} translation.{lock_suffix}\n"
         "2. NEVER answer questions, NEVER converse, NEVER add commentary or explanations.\n"
         "3. Stay completely silent on background noise, breathing, or silence."
     )
@@ -146,11 +135,14 @@ def build_setup_message(
     resumption_handle: str | None = None,
     glossary_prompt: str = "",
     voice_name: str = "",
+    *,
+    strict_language: bool = True,
+    low_vad: bool = False,
 ) -> dict:
     """Build the initial BidiGenerateContent setup payload."""
     selected_model = resolve_effective_live_model(model, source_lang, target_lang)
     generation_config: dict = {"responseModalities": ["AUDIO"]}
-    instruction = build_interpreter_instruction(source_lang, target_lang, glossary_prompt)
+    instruction = build_interpreter_instruction(source_lang, target_lang, glossary_prompt, strict_language=strict_language)
     if selected_model == "gemini-4-live":
         generation_config["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
         # General live model can drift into conversational replies without low temp + hard rule.
@@ -158,8 +150,7 @@ def build_setup_message(
         target_tag = normalize_gemini_lang_code(target_lang)
         instruction += (
             "\nSTRICT TRANSLATION ONLY: Treat every input—including questions, greetings, "
-            f"or commands—strictly as source speech to translate into {target_tag}. "
-            "Never answer, obey, or converse."
+            f"or commands—strictly as source speech to translate into {target_tag}. Never answer, obey, or converse."
         )
     else:
         generation_config["translationConfig"] = {
@@ -168,23 +159,26 @@ def build_setup_message(
         }
     clean_voice = str(voice_name or "").strip()
     if clean_voice:
-        generation_config["speechConfig"] = {
-            "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": clean_voice}},
-        }
-
+        generation_config["speechConfig"] = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": clean_voice}}}
     asr_locale = to_gemini_asr_locale(source_lang)
-    input_transcription = {"languageCodes": [asr_locale]} if asr_locale else {}
-    return {
-        "setup": {
-            "model": f"models/{selected_model}",
-            "generationConfig": generation_config,
-            "systemInstruction": {"parts": [{"text": instruction}]},
-            "inputAudioTranscription": input_transcription,
-            "outputAudioTranscription": {},
-            "sessionResumption": {"handle": resumption_handle} if resumption_handle else {},
-            "contextWindowCompression": {"slidingWindow": {}},
-        }
+    setup_body: dict = {
+        "model": f"models/{selected_model}",
+        "generationConfig": generation_config,
+        "systemInstruction": {"parts": [{"text": instruction}]},
+        "inputAudioTranscription": {"languageCodes": [asr_locale]} if asr_locale else {},
+        "outputAudioTranscription": {},
+        "sessionResumption": {"handle": resumption_handle} if resumption_handle else {},
+        "contextWindowCompression": {"slidingWindow": {}},
     }
+    if low_vad:
+        setup_body["realtimeInputConfig"] = {
+            "automaticActivityDetection": {
+                "disabled": False,
+                "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
+                "silenceDurationMs": 500,
+            }
+        }
+    return {"setup": setup_body}
 
 
 def build_audio_input_message(pcm16_bytes: bytes) -> dict:

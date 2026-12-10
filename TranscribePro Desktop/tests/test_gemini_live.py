@@ -770,3 +770,33 @@ async def test_start_send_surfaces_real_gemini_live_start_error(monkeypatch):
     monkeypatch.setattr(pipeline_module.GeminiLivePipeline, "start", raise_missing_device)
     with pytest.raises(RuntimeError, match="Playback device missing"):
         await TranslationManager().start_send("zh", "fr", "mic:1", "out:1")
+
+
+def test_gemini_live_strict_language_and_low_vad_setup_options():
+    locked = build_setup_message("gemini-4-live-translate", "zh", "fr", strict_language=True, low_vad=True)["setup"]
+    locked_text = locked["systemInstruction"]["parts"][0]["text"]
+    assert "Treat input speech strictly as zh-Hans" in locked_text
+    assert locked["realtimeInputConfig"]["automaticActivityDetection"]["startOfSpeechSensitivity"] == "START_SENSITIVITY_LOW"
+    assert locked["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"] == 500
+
+    unlocked = build_setup_message("gemini-4-live-translate", "zh", "fr", strict_language=False, low_vad=False)["setup"]
+    assert "Treat input speech strictly as" not in unlocked["systemInstruction"]["parts"][0]["text"]
+    assert "realtimeInputConfig" not in unlocked
+
+
+def test_gemini_noise_gate_filters_idle_noise_and_keeps_tail():
+    from core.gemini_live_capture import GeminiNoiseGate
+
+    quiet = np.full(1600, 0.001, dtype=np.float32)
+    speech = np.full(1600, 0.05, dtype=np.float32)
+
+    disabled_gate = GeminiNoiseGate(enabled=False)
+    assert np.allclose(disabled_gate.filter_chunk(quiet), quiet)
+
+    gate = GeminiNoiseGate(enabled=True, threshold_rms=0.008, hangover_chunks=2)
+    assert np.count_nonzero(gate.filter_chunk(quiet)) == 0
+    assert np.allclose(gate.filter_chunk(speech), speech)
+    # Tail frames within hangover pass through untouched; afterwards silence resumes.
+    assert np.allclose(gate.filter_chunk(quiet), quiet)
+    assert np.allclose(gate.filter_chunk(quiet), quiet)
+    assert np.count_nonzero(gate.filter_chunk(quiet)) == 0

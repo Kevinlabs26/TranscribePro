@@ -40,6 +40,8 @@ class GeminiLiveClient:
         target_lang: str,
         glossary_prompt: str = "",
         voice_name: str = "",
+        strict_language: bool = True,
+        low_vad: bool = False,
         on_transcript=None,
         on_audio=None,
         on_interrupted=None,
@@ -54,6 +56,8 @@ class GeminiLiveClient:
         self._target_lang = target_lang
         self._glossary_prompt = glossary_prompt
         self._voice_name = str(voice_name or "").strip()
+        self._strict_language = bool(strict_language)
+        self._low_vad = bool(low_vad)
         self._on_status = on_status
         self._on_error = on_error
         self._connect_fn = connect_fn or default_ws_connect
@@ -103,6 +107,8 @@ class GeminiLiveClient:
             resumption_handle=self._resumption_handle if is_resume else None,
             glossary_prompt=self._glossary_prompt,
             voice_name=self._voice_name,
+            strict_language=self._strict_language,
+            low_vad=self._low_vad,
         )
         await socket.send(json.dumps(setup_payload))
         self._receive_task = asyncio.create_task(self._receive_loop(socket))

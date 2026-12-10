@@ -181,6 +181,51 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
           </select>
         </label>
 
+        <label className="srow" style={{ alignItems: 'flex-start' }}>
+          <span className="slabel">{t('settings.gemini_live.strict_lang_label', 'Strict language lock')}</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <input
+              type="checkbox"
+              checked={settings.gemini_live_strict_language !== false}
+              onChange={(e) => void onChange('gemini_live_strict_language', e.target.checked)}
+              style={{ width: 16, height: 16, accentColor: 'var(--accent)', cursor: 'pointer' }}
+            />
+            <span className="s-hint" style={{ margin: 0 }}>
+              {t('settings.gemini_live.strict_lang_desc', 'Locks prompt instructions to the selected source and target languages. Recommended; does not mute quiet speech.')}
+            </span>
+          </div>
+        </label>
+
+        <label className="srow" style={{ alignItems: 'flex-start' }}>
+          <span className="slabel">{t('settings.gemini_live.noise_gate_label', 'Suppress ambient noise (Noise Gate)')}</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.gemini_live_noise_gate)}
+              onChange={(e) => void onChange('gemini_live_noise_gate', e.target.checked)}
+              style={{ width: 16, height: 16, accentColor: 'var(--accent)', cursor: 'pointer' }}
+            />
+            <span className="s-hint" style={{ margin: 0 }}>
+              {t('settings.gemini_live.noise_gate_desc', 'Mutes very faint background noise before sending audio. Turn off if soft or distant speech gets clipped.')}
+            </span>
+          </div>
+        </label>
+
+        <label className="srow" style={{ alignItems: 'flex-start' }}>
+          <span className="slabel">{t('settings.gemini_live.low_vad_label', 'Reduce false speech triggers (Low VAD)')}</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.gemini_live_low_vad)}
+              onChange={(e) => void onChange('gemini_live_low_vad', e.target.checked)}
+              style={{ width: 16, height: 16, accentColor: 'var(--accent)', cursor: 'pointer' }}
+            />
+            <span className="s-hint" style={{ margin: 0 }}>
+              {t('settings.gemini_live.low_vad_desc', 'Requires clearer speech onset on Gemini servers. Helps in noisy rooms; turn off if short opening words are missed.')}
+            </span>
+          </div>
+        </label>
+
         {testNotice && (
           <p className="s-hint" role={testNotice.kind === 'error' ? 'alert' : undefined}>
             {testNotice.text}

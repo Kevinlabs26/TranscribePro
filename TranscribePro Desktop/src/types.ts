@@ -146,6 +146,9 @@ export interface AppSettings {
   gemini_live_model?: 'gemini-4-live-translate' | 'gemini-4-live' | string
   gemini_live_provider_profile?: string
   gemini_live_voice?: string
+  gemini_live_strict_language?: boolean
+  gemini_live_noise_gate?: boolean
+  gemini_live_low_vad?: boolean
 
   tts_engine: 'local' | 'edge' | 'openai' | 'sherpa' | 'google'
   tts_voice_edge: string

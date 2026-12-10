@@ -143,6 +143,28 @@ def emit_translation_event(
     translation_manager.emit("translation", payload)
 
 
+class GeminiNoiseGate:
+    """Suppresses low-energy ambient noise frames while keeping word tails via hangover."""
+
+    def __init__(self, enabled: bool = False, threshold_rms: float = 0.008, hangover_chunks: int = 5):
+        self.enabled = bool(enabled)
+        self.threshold_rms = threshold_rms
+        self.hangover_chunks = hangover_chunks
+        self._remaining_hangover = 0
+
+    def filter_chunk(self, samples: np.ndarray) -> np.ndarray:
+        if not self.enabled or samples.size == 0:
+            return samples
+        rms = float(np.sqrt(np.mean(np.square(samples, dtype=np.float32))))
+        if rms >= self.threshold_rms:
+            self._remaining_hangover = self.hangover_chunks
+            return samples
+        if self._remaining_hangover > 0:
+            self._remaining_hangover -= 1
+            return samples
+        return np.zeros_like(samples)
+
+
 def build_gemini_live_client(
     *,
     client_cls,
@@ -151,6 +173,8 @@ def build_gemini_live_client(
     source_lang: str,
     target_lang: str,
     voice_name: str,
+    strict_language: bool = True,
+    low_vad: bool = False,
     on_transcript,
     on_audio,
     on_interrupted,
@@ -165,6 +189,8 @@ def build_gemini_live_client(
         target_lang=target_lang,
         glossary_prompt=build_gemini_glossary_prompt(source_lang, target_lang),
         voice_name=voice_name,
+        strict_language=strict_language,
+        low_vad=low_vad,
         on_transcript=on_transcript,
         on_audio=on_audio,
         on_interrupted=on_interrupted,

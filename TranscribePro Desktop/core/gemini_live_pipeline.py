@@ -10,6 +10,7 @@ import numpy as np
 from config import settings
 from core.audio_capture import AudioPlayback, MicrophoneCapture, ProcessAudioCapture, SystemAudioCapture
 from core.gemini_live_capture import (
+    GeminiNoiseGate,
     TypedGeminiSpeechSender,
     build_gemini_live_client,
     cancel_background_task,
@@ -73,6 +74,9 @@ class GeminiLivePipeline:
         self._api_key = ""
         self._effective_model = ""
         self._voice_name = ""
+        self._strict_language = True
+        self._low_vad = False
+        self._noise_gate = GeminiNoiseGate(enabled=False)
         self._live_client: GeminiLiveClient | None = None
         self._typed_sender = TypedGeminiSpeechSender(self._build_client)
         self._turn_sentence_ids: dict[str, int] = {}
@@ -105,6 +109,8 @@ class GeminiLivePipeline:
             source_lang=self.source_lang,
             target_lang=self.target_lang,
             voice_name=self._voice_name,
+            strict_language=self._strict_language,
+            low_vad=self._low_vad,
             on_transcript=self._handle_transcript,
             on_audio=self._handle_translated_audio,
             on_interrupted=self._handle_interrupted,
@@ -130,6 +136,9 @@ class GeminiLivePipeline:
         self._typed_pending = 0
         self._api_key = api_key
         self._voice_name = settings.gemini_live_voice
+        self._strict_language = bool(getattr(settings, "gemini_live_strict_language", True))
+        self._low_vad = bool(getattr(settings, "gemini_live_low_vad", False))
+        self._noise_gate = GeminiNoiseGate(enabled=bool(getattr(settings, "gemini_live_noise_gate", False)))
         self._effective_model = resolve_effective_live_model(settings.gemini_live_model, self.source_lang, self.target_lang)
         self.capture = create_gemini_capture(
             self.direction.value, self.device_id, self.process_id,
@@ -186,6 +195,7 @@ class GeminiLivePipeline:
         if self._stopping or self._loop is None:
             return
         chunk = np.zeros_like(samples) if (self.playback and self.playback.blocks_microphone()) else samples
+        chunk = self._noise_gate.filter_chunk(chunk)
         self._pcm_accumulator, frames = split_pcm16_chunks(
             self._pcm_accumulator, chunk, _CHUNK_SAMPLES_16K, float32_to_pcm16_bytes,
         )
