@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 
+const GLOSSARY_TEMPLATE_URL =
+  'https://docs.google.com/spreadsheets/d/1h64YWTtx_FdoHeFI7cYtSWF7t_NBIuPcrViiyYVi2fM/edit?gid=0#gid=0'
+
 interface GlossaryMoreMenuProps {
   termCount: number
   importMode: 'skip' | 'merge' | 'replace'
@@ -21,10 +24,25 @@ const SECTION_LABEL_STYLE: React.CSSProperties = {
   letterSpacing: 0.2,
 }
 
+const COMPACT_BTN_STYLE: React.CSSProperties = {
+  height: 26,
+  padding: '0 8px',
+  fontSize: 12,
+  lineHeight: '24px',
+}
+
 const DIVIDER_STYLE: React.CSSProperties = {
   height: 1,
   background: 'var(--border)',
   margin: '2px 0',
+}
+
+function openGlossaryTemplate() {
+  if (window.electronAPI?.openExternal) {
+    void window.electronAPI.openExternal(GLOSSARY_TEMPLATE_URL)
+  } else {
+    window.open(GLOSSARY_TEMPLATE_URL, '_blank', 'noopener,noreferrer')
+  }
 }
 
 export const GlossaryMoreMenu: React.FC<GlossaryMoreMenuProps> = ({
@@ -90,15 +108,15 @@ export const GlossaryMoreMenu: React.FC<GlossaryMoreMenuProps> = ({
             right: 0,
             top: 'calc(100% + 6px)',
             zIndex: 40,
-            minWidth: 240,
-            padding: 10,
-            borderRadius: 10,
+            width: 204,
+            padding: 8,
+            borderRadius: 9,
             background: 'var(--bg-elevated)',
             border: '1px solid var(--border)',
             boxShadow: 'var(--shadow-elevated)',
             display: 'flex',
             flexDirection: 'column',
-            gap: 8,
+            gap: 5,
           }}
         >
           <span style={SECTION_LABEL_STYLE}>{t('glossary.section_import', 'Import')}</span>
@@ -107,7 +125,7 @@ export const GlossaryMoreMenu: React.FC<GlossaryMoreMenuProps> = ({
             value={importMode}
             onChange={(e) => onChangeImportMode(e.target.value as 'skip' | 'merge' | 'replace')}
             title={t('glossary.import_mode_hint', 'How to handle existing terms on import')}
-            style={{ height: 28, width: '100%' }}
+            style={{ height: 26, fontSize: 12, width: '100%' }}
           >
             <option value="merge">{t('glossary.import_mode_merge', 'Import: update existing')}</option>
             <option value="skip">{t('glossary.import_mode_skip', 'Import: skip duplicates')}</option>
@@ -124,27 +142,42 @@ export const GlossaryMoreMenu: React.FC<GlossaryMoreMenuProps> = ({
             />
             <span>{t('glossary.import_bidirectional', 'Import bidirectional')}</span>
           </label>
-          <button
-            type="button"
-            className="hp-btn hp-btn--exp"
-            onClick={() => {
-              setOpen(false)
-              fileInputRef.current?.click()
-            }}
-          >
-            {t('glossary.import', 'Import')}
-          </button>
-          <span style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.3 }}>
-            {t('glossary.import_formats_hint', 'Supports CSV / TSV / JSON / TXT (Google Sheets compatible)')}
+          <div style={{ display: 'flex', gap: 5 }}>
+            <button
+              type="button"
+              className="hp-btn hp-btn--exp"
+              style={{ ...COMPACT_BTN_STYLE, flex: 1 }}
+              onClick={() => {
+                setOpen(false)
+                fileInputRef.current?.click()
+              }}
+            >
+              {t('glossary.import', 'Import')}
+            </button>
+            <button
+              type="button"
+              className="hp-btn hp-btn--exp"
+              style={{ ...COMPACT_BTN_STYLE, flex: 1 }}
+              title={t('glossary.open_template_hint', 'Open Google Sheets glossary template')}
+              onClick={() => {
+                setOpen(false)
+                openGlossaryTemplate()
+              }}
+            >
+              {t('glossary.open_template', 'Template ↗')}
+            </button>
+          </div>
+          <span style={{ fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.2 }}>
+            {t('glossary.import_formats_hint', 'CSV / TSV / JSON / TXT')}
           </span>
 
           <div style={DIVIDER_STYLE} />
           <span style={SECTION_LABEL_STYLE}>{t('glossary.section_export', 'Export')}</span>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 5 }}>
             <button
               type="button"
               className="hp-btn hp-btn--exp"
-              style={{ flex: 1 }}
+              style={{ ...COMPACT_BTN_STYLE, flex: 1 }}
               onClick={() => {
                 setOpen(false)
                 onExport('csv')
@@ -155,7 +188,7 @@ export const GlossaryMoreMenu: React.FC<GlossaryMoreMenuProps> = ({
             <button
               type="button"
               className="hp-btn hp-btn--exp"
-              style={{ flex: 1 }}
+              style={{ ...COMPACT_BTN_STYLE, flex: 1 }}
               onClick={() => {
                 setOpen(false)
                 onExport('json')
@@ -172,6 +205,7 @@ export const GlossaryMoreMenu: React.FC<GlossaryMoreMenuProps> = ({
               <button
                 type="button"
                 className="hp-btn hp-btn--exp"
+                style={COMPACT_BTN_STYLE}
                 onClick={() => {
                   setOpen(false)
                   onSetAllBidirectional(!allBidirectional)
@@ -184,7 +218,7 @@ export const GlossaryMoreMenu: React.FC<GlossaryMoreMenuProps> = ({
               <button
                 type="button"
                 className="hp-btn hp-btn--exp"
-                style={{ color: '#ef4444', borderColor: 'rgba(239,68,68,0.4)' }}
+                style={{ ...COMPACT_BTN_STYLE, color: '#ef4444', borderColor: 'rgba(239,68,68,0.4)' }}
                 onClick={() => {
                   setOpen(false)
                   onClearAll()
