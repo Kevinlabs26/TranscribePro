@@ -12,7 +12,13 @@ GEMINI_LIVE_WS_URL = (
 GEMINI_LIVE_INPUT_RATE = 16000
 GEMINI_LIVE_OUTPUT_RATE = 24000
 GEMINI_LIVE_MODELS = ("gemini-4-live-translate", "gemini-4-live")
-GEMINI_LIVE_VOICES = ("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
+GEMINI_LIVE_VOICES = (
+    "Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr",
+    "Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Autonoe",
+    "Callirrhoe", "Despina", "Enceladus", "Erinome", "Gacrux", "Iapetus",
+    "Laomedeia", "Pulcherrima", "Rasalgethi", "Sadachbia", "Sadaltager",
+    "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zubenelgenubi",
+)
 GEMINI_LIVE_TRANSLATE_UNSUPPORTED_LANGS = frozenset({"mg", "ht", "hmn"})
 
 
@@ -120,6 +126,9 @@ def build_interpreter_instruction(
         "2. NEVER answer questions, NEVER converse, NEVER add commentary or explanations.\n"
         "3. Stay completely silent on background noise, breathing, or silence."
     )
+    if strict_language and src_tag in ("zh-Hans", "zh-Hant"):
+        script = "Simplified" if src_tag == "zh-Hans" else "Traditional"
+        instruction += f"\nTranscribe the source in {script} Chinese. Leave unclear speech untranscribed."
     constraint = _language_constraint(target_lang)
     if constraint:
         instruction += f"\n4. {constraint}"

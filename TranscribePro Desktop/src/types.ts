@@ -108,6 +108,8 @@ export interface ProviderProfile {
   models?: ProviderModel[]
 }
 
+export type SendMonitorMode = 'off' | 'chime' | 'monitor'
+
 export interface AppSettings {
   groq_api_key: string
   groq_api_keys: string[]
@@ -163,6 +165,7 @@ export interface AppSettings {
   receive_tts_enabled?: boolean
   receive_tts_output_device?: string
   receive_tts_volume?: number
+  send_monitor_mode?: SendMonitorMode
   auto_record: boolean
   /** 0 = keep forever */
   recordings_retention_days?: number

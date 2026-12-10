@@ -7,11 +7,14 @@ interface PhraseCardProps {
   item: PhraseItem
   compact?: boolean
   playingMode: PhrasePlayMode | null
+  selected?: boolean
+  selectionMode?: boolean
   dragActive?: boolean
   dropPosition?: 'before' | 'after' | null
   onPlay: (id: number, mode: PhrasePlayMode, forceRefresh?: boolean) => void
   onStop: () => void
   onToggleFavorite: (item: PhraseItem) => void
+  onToggleSelect?: (id: number) => void
   onEdit?: (item: PhraseItem) => void
   onDelete?: (id: number) => void
   onDragStartCard?: (id: number, e: React.DragEvent) => void
@@ -21,8 +24,8 @@ interface PhraseCardProps {
 }
 
 export const PhraseCard: React.FC<PhraseCardProps> = ({
-  item, compact = false, playingMode, dragActive = false, dropPosition = null,
-  onPlay, onStop, onToggleFavorite, onEdit, onDelete,
+  item, compact = false, playingMode, selected = false, selectionMode = false, dragActive = false, dropPosition = null,
+  onPlay, onStop, onToggleFavorite, onToggleSelect, onEdit, onDelete,
   onDragStartCard, onDragOverCard, onDropOnCard, onDragEndCard,
 }) => {
   const { t } = useTranslation()
@@ -37,7 +40,7 @@ export const PhraseCard: React.FC<PhraseCardProps> = ({
 
   return (
     <div
-      className={`ph-card${compact ? ' ph-card--compact' : ''}${playingMode ? ' is-playing' : ''}${dragActive ? ' is-dragging' : ''}${dropCls}`}
+      className={`ph-card${compact ? ' ph-card--compact' : ''}${selected ? ' is-selected' : ''}${playingMode ? ' is-playing' : ''}${dragActive ? ' is-dragging' : ''}${dropCls}`}
       draggable={canDrag}
       onDragStart={(e) => onDragStartCard?.(item.id, e)}
       onDragOver={(e) => onDragOverCard?.(item.id, calcAfter(e), e)}
@@ -45,6 +48,16 @@ export const PhraseCard: React.FC<PhraseCardProps> = ({
       onDragEnd={() => onDragEndCard?.()}
     >
       {canDrag && <span className="ph-drag-handle" aria-hidden="true">⋮⋮</span>}
+      {!compact && selectionMode && onToggleSelect && (
+        <input
+          type="checkbox"
+          className="ph-card-check is-visible"
+          checked={selected}
+          aria-label={t('phrases.select_phrase', 'Select phrase')}
+          onChange={() => onToggleSelect(item.id)}
+          onClick={(e) => e.stopPropagation()}
+        />
+      )}
       <div className="ph-card-body">
         {!compact && (item.category_name || item.step_group) && (
           <div className="ph-card-meta">

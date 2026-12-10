@@ -4,6 +4,7 @@ import asyncio
 import base64
 from contextlib import suppress
 import json
+import time
 import uuid
 
 import websockets
@@ -16,6 +17,7 @@ from core.gemini_live_protocol import (
     build_setup_message,
     is_voiced_pcm16,
 )
+from core.gemini_live_stability import collapse_streaming_repetition, ends_with_sentence_boundary
 
 _AUTH_REJECTION_CODES = {1008}
 
@@ -93,15 +95,28 @@ async def test_gemini_live_connection(api_key: str, model: str, connect_fn=None)
 class GeminiLiveTurnAssembler:
     """Tracks streaming transcription turns, 24 kHz audio tail, and idle finalization."""
 
-    def __init__(self, *, on_transcript=None, on_audio=None, on_interrupted=None, on_turn_closed=None):
+    def __init__(self, *, on_transcript=None, on_audio=None, on_interrupted=None, on_turn_closed=None, on_loop_detected=None):
         self._on_transcript = on_transcript
         self._on_audio = on_audio
         self._on_interrupted = on_interrupted
         self._on_turn_closed = on_turn_closed
+        self._on_loop_detected = on_loop_detected
         self._active_turn: dict | None = None
         self._voiced_tail_frames = 0
         self._finalize_handle: asyncio.TimerHandle | None = None
         self._pending_typed_inputs: list[str] = []
+        self._loop_audio_mute_until = 0.0
+
+    @property
+    def active_turn_metrics(self) -> tuple[float | None, int, bool, bool]:
+        """Return (started_at, max_text_len, is_typed, ends_with_sentence) for the open turn."""
+        turn = self._active_turn
+        if not turn:
+            return None, 0, False, False
+        orig = turn.get("original_text") or ""
+        trans = turn.get("translated_text") or ""
+        ended = ends_with_sentence_boundary(orig) or ends_with_sentence_boundary(trans)
+        return turn.get("started_at"), max(len(orig), len(trans)), turn.get("input_kind") == "typed", ended
 
     def queue_typed_input(self, text: str) -> None:
         """Remember typed source text so the next output turn preserves source_text."""
@@ -118,18 +133,26 @@ class GeminiLiveTurnAssembler:
             turn["interim_text"] = str(interim["text"])
             dirty = True
 
+        loop_detected = False
         input_tr = content.get("inputTranscription")
         if isinstance(input_tr, dict) and input_tr.get("text"):
             turn = self.ensure_turn()
-            turn["original_text"] = append_streaming_fragment(turn["original_text"], str(input_tr["text"]))
+            merged_src = append_streaming_fragment(turn["original_text"], str(input_tr["text"]))
+            turn["original_text"], src_loop = collapse_streaming_repetition(merged_src)
             turn["interim_text"] = ""
+            loop_detected = loop_detected or src_loop
             dirty = True
 
         output_tr = content.get("outputTranscription")
         if isinstance(output_tr, dict) and output_tr.get("text"):
             turn = self.ensure_turn()
-            turn["translated_text"] = append_streaming_fragment(turn["translated_text"], str(output_tr["text"]))
+            merged_tgt = append_streaming_fragment(turn["translated_text"], str(output_tr["text"]))
+            turn["translated_text"], tgt_loop = collapse_streaming_repetition(merged_tgt)
+            loop_detected = loop_detected or tgt_loop
             dirty = True
+
+        if loop_detected:
+            self._loop_audio_mute_until = time.monotonic() + 1.8
 
         emitted_audio = self._dispatch_audio_parts(content.get("modelTurn"))
         if content.get("interrupted"):
@@ -142,11 +165,15 @@ class GeminiLiveTurnAssembler:
                 self._on_transcript(dict(self._active_turn), False)
             # Keep the active turn open while translated audio frames are still streaming.
             self._reset_finalize_timer()
+        if loop_detected and self._on_loop_detected:
+            self._on_loop_detected()
         if content.get("turnComplete") or content.get("generationComplete"):
             self.flush_turn()
 
     def _dispatch_audio_parts(self, model_turn: object) -> bool:
         if not isinstance(model_turn, dict):
+            return False
+        if time.monotonic() < self._loop_audio_mute_until:
             return False
         emitted = False
         for part in model_turn.get("parts") or []:
@@ -181,6 +208,7 @@ class GeminiLiveTurnAssembler:
                 "interim_text": "",
                 "translated_text": "",
                 "input_kind": "typed" if typed_source else None,
+                "started_at": time.monotonic(),
             }
         return self._active_turn
 
@@ -195,6 +223,7 @@ class GeminiLiveTurnAssembler:
         if self._finalize_handle is not None:
             self._finalize_handle.cancel()
             self._finalize_handle = None
+        self._loop_audio_mute_until = 0.0
         turn = self._active_turn
         self._active_turn = None
         if not turn:

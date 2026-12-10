@@ -38,6 +38,16 @@ export const phrasesApi = {
     phraseRequest<{ phrase: PhraseItem }>(`/api/phrases/${id}`, { method: 'PUT', body: JSON.stringify(draft) }),
   deletePhrase: (id: number) =>
     phraseRequest<{ status: string }>(`/api/phrases/${id}`, { method: 'DELETE' }),
+  batchDeletePhrases: (ids: number[]) =>
+    phraseRequest<{ status: string; deleted: number }>('/api/phrases/batch-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
+  batchUpdatePhrases: (ids: number[], patch: { category_id?: number | null; favorite?: boolean }) =>
+    phraseRequest<{ status: string; updated: number }>('/api/phrases/batch-update', {
+      method: 'POST',
+      body: JSON.stringify({ ids, ...patch }),
+    }),
   reorderPhrases: (ids: number[]) =>
     phraseRequest<{ status: string; updated: number }>('/api/phrases/reorder', { method: 'POST', body: JSON.stringify({ ids }) }),
 

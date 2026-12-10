@@ -1,6 +1,7 @@
 """End-to-end Gemini Live simultaneous speech translation pipeline."""
 
 import asyncio
+from contextlib import suppress
 from itertools import count
 import time
 
@@ -9,27 +10,14 @@ import numpy as np
 
 from config import settings
 from core.audio_capture import AudioPlayback, MicrophoneCapture, ProcessAudioCapture, SystemAudioCapture
-from core.gemini_live_capture import (
-    GeminiNoiseGate,
-    TypedGeminiSpeechSender,
-    build_gemini_live_client,
-    cancel_background_task,
-    close_gemini_live_client,
-    create_gemini_capture,
-    emit_capture_volume,
-    emit_gemini_pipeline_error,
-    emit_gemini_session_ended,
-    emit_translation_event,
-    push_latest_frame,
-    resolve_gemini_session_identity,
-    split_pcm16_chunks,
-)
+from core.echo_guard import (is_foreign_bleed_on_cjk_send, record_receive_turn_texts, should_duck_pipeline_capture, should_suppress_gemini_send_turn, should_suppress_receive_self_echo, start_capture_with_fallback)
+from core.gemini_live_capture import (GeminiNoiseGate, TypedGeminiSpeechSender, build_gemini_live_client, cancel_background_task, close_gemini_live_client, create_gemini_capture, emit_capture_volume, emit_gemini_pipeline_error, emit_gemini_session_ended, emit_translation_event, normalize_receive_source_text, push_latest_frame, resolve_gemini_session_identity, split_pcm16_chunks)
 from core.gemini_live_client import GeminiLiveClient, GeminiLiveError
 from core.gemini_live_playback import GeminiLivePlaybackRelay
 from core.gemini_live_protocol import float32_to_pcm16_bytes, resolve_effective_live_model, resolve_gemini_api_key
 from core.history import history_manager
-from core.phrases import phrase_player
 from core.recorder import AudioRecorder
+from core.send_monitor import clean_send_monitor_source_text
 from core.stats import stats_manager
 from core.zh_normalize import normalize_chinese_text
 
@@ -57,35 +45,25 @@ class GeminiLivePipeline:
                          AudioPlayback(output_device or "system", role="receive") if receive_tts_enabled else None)
         self._relay = GeminiLivePlaybackRelay(self.playback, direction=direction.value) if self.playback else None
         self.capture, self.recorder, self.failed_translation_ids = None, AudioRecorder(), set()
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._start_time: float | None = None
-        self._timeline_start = 0.0
-        self._scene = "meeting"
+        self._loop, self._start_time, self._timeline_start, self._scene = None, None, 0.0, "meeting"
         self._set_session_identity()
-        self._sentence_id = 0
-        self._stopping = False
+        self._sentence_id, self._stopping, self._stop_requested = 0, False, False
         self._last_volume_event_at = 0.0
         self._pcm_accumulator = np.zeros(0, dtype=np.float32)
-        self._audio_send_queue: asyncio.Queue[bytes] | None = None
-        self._typed_send_queue: asyncio.Queue[str] | None = None
-        self._live_task: asyncio.Task | None = None
-        self._typed_task: asyncio.Task | None = None
-        self._typed_pending = 0
-        self._api_key = ""
-        self._effective_model = ""
-        self._voice_name = ""
-        self._strict_language = True
-        self._low_vad = False
+        self._audio_send_queue, self._typed_send_queue, self._typed_pending = None, None, 0
+        self._api_key, self._effective_model, self._voice_name = "", "", ""
+        self._strict_language, self._low_vad = True, False
         self._noise_gate = GeminiNoiseGate(enabled=False)
         self._live_client: GeminiLiveClient | None = None
         self._typed_sender = TypedGeminiSpeechSender(self._build_client)
+        self._live_task: asyncio.Task | None = None
+        self._typed_task: asyncio.Task | None = None
         self._turn_sentence_ids: dict[str, int] = {}
         self._turn_start_ms: dict[str, int] = {}
+        self._suppressed_echo_turns: set[str] = set()
 
     def _set_session_identity(self):
-        self._session_id, self._session_name, self._scene, self._timeline_offset_ms, self._resumed = (
-            resolve_gemini_session_identity(self._requested_resume_session_id, getattr(settings, "active_scene", "meeting"))
-        )
+        self._session_id, self._session_name, self._scene, self._timeline_offset_ms, self._resumed = resolve_gemini_session_identity(self._requested_resume_session_id, getattr(settings, "active_scene", "meeting"))
 
     @property
     def has_pending_output(self) -> bool:
@@ -130,6 +108,7 @@ class GeminiLivePipeline:
         self._start_time = time.time()
         self._timeline_start = time.monotonic()
         self._stopping = False
+        self._stop_requested = False
         self._set_session_identity()
         self._audio_send_queue = asyncio.Queue(maxsize=40)
         self._typed_send_queue = asyncio.Queue(maxsize=16) if self.direction.value == "send" else None
@@ -143,8 +122,9 @@ class GeminiLivePipeline:
         self.capture = create_gemini_capture(
             self.direction.value, self.device_id, self.process_id,
             mic_cls=MicrophoneCapture, process_cls=ProcessAudioCapture, system_cls=SystemAudioCapture,
+            receive_tts_enabled=bool(self.playback),
         )
-        if self.playback and self.direction.value == "send":
+        if self.playback and getattr(self.capture, "filter_system_playback", False):
             self.playback.check_microphone_route(self.capture)
         self._live_client = self._build_client(self._effective_model)
         self.capture.add_callback(self._on_capture_chunk)
@@ -153,7 +133,10 @@ class GeminiLivePipeline:
             self.recorder.start_session(recording_type=self.direction.value, session_id=self._session_id)
             self.capture.add_callback(self.recorder.add_audio_chunk)
 
-        self.capture.start()
+        self.capture = start_capture_with_fallback(
+            self.capture,
+            lambda: SystemAudioCapture(device_name=self.device_id or settings.audio_monitoring_device, sample_rate=GEMINI_LIVE_INPUT_RATE),
+        )
         self._live_task = self._loop.create_task(self._run_live_session())
         if self._typed_send_queue is not None:
             self._typed_task = self._loop.create_task(self._run_typed_sender())
@@ -194,7 +177,7 @@ class GeminiLivePipeline:
     def _on_capture_chunk(self, samples: np.ndarray):
         if self._stopping or self._loop is None:
             return
-        mute_echo = self.direction.value == "send" and ((self.playback and self.playback.blocks_microphone()) or phrase_player.is_playing_to_call())
+        mute_echo = should_duck_pipeline_capture(self.direction.value, self.capture, self.playback)
         chunk = np.zeros_like(samples) if mute_echo else samples
         chunk = self._noise_gate.filter_chunk(chunk)
         self._pcm_accumulator, frames = split_pcm16_chunks(
@@ -227,55 +210,73 @@ class GeminiLivePipeline:
         sid = self._ensure_sentence_id(turn_id)
         source_text = turn.get("original_text") or turn.get("interim_text") or ""
         translated = normalize_chinese_text(turn.get("translated_text") or "", self.target_lang)
+        if self.direction.value == "receive":
+            source_text = normalize_receive_source_text(source_text, self.source_lang)
+            if should_suppress_receive_self_echo(source_text, self.source_lang, self.target_lang, self.playback):
+                if is_final: self._finish_dropped_turn(turn_id)
+                return
+            record_receive_turn_texts(source_text, translated, self.playback, capture=self.capture, source_lang=self.source_lang)
+        elif self.direction.value == "send":
+            source_text = clean_send_monitor_source_text(source_text, translated, turn.get("input_kind"))
+            if getattr(self.capture, "filter_system_playback", self.capture is None) and should_suppress_gemini_send_turn(
+                turn_id, source_text, translated, turn.get("input_kind"), self._suppressed_echo_turns
+            ):
+                if self._relay: self._relay.interrupt()
+                if is_final: self._drop_turn_state(turn_id, clear_suppressed=False)
+                return
+            if is_foreign_bleed_on_cjk_send(source_text, translated, self.source_lang, self.target_lang, turn.get("input_kind")):
+                if is_final: self._finish_dropped_turn(turn_id)
+                return
         start_ms = self._turn_start_ms.get(turn_id, self._timeline_offset_ms)
         end_ms = self._timeline_offset_ms + round(max(0.0, time.monotonic() - self._timeline_start) * 1000)
         speaker_id = 2 if self.direction.value == "send" else 1
         if is_final:
-            self._turn_sentence_ids.pop(turn_id, None)
-            self._turn_start_ms.pop(turn_id, None)
-            if self._relay:
-                self._relay.finish_turn(turn_id)
-            history_manager.add(
-                source_text=source_text, translated_text=translated,
-                source_lang=self.source_lang, target_lang=self.target_lang,
-                direction=self.direction.value, session_id=self._session_id,
-                session_name=self._session_name, speaker_id=speaker_id,
-                start_ms=start_ms, end_ms=end_ms, scene=self._scene,
-            )
-            stats_manager.record_translation(source_text, translated)
+            self._finish_dropped_turn(turn_id)
+            if source_text or translated:
+                history_manager.add(source_text=source_text, translated_text=translated, source_lang=self.source_lang, target_lang=self.target_lang, direction=self.direction.value, session_id=self._session_id, session_name=self._session_name, speaker_id=speaker_id, start_ms=start_ms, end_ms=end_ms, scene=self._scene)
+                stats_manager.record_translation(source_text, translated)
         emit_translation_event(
             self.direction.value, sid, source_text, translated, is_final, speaker_id, start_ms, end_ms,
             input_kind=turn.get("input_kind"),
         )
 
+    def _finish_dropped_turn(self, turn_id: str):
+        self._drop_turn_state(turn_id)
+        if self._relay: self._relay.finish_turn(turn_id)
+
+    def _drop_turn_state(self, turn_id: str, *, clear_suppressed: bool = True):
+        self._turn_sentence_ids.pop(turn_id, None)
+        self._turn_start_ms.pop(turn_id, None)
+        if clear_suppressed: self._suppressed_echo_turns.discard(turn_id)
+
     def _handle_translated_audio(self, pcm24k_bytes: bytes, turn_id: str):
-        if not self._relay or self._stopping: return
+        if not self._relay or self._stopping or turn_id in self._suppressed_echo_turns: return
         self._relay.enqueue_audio(pcm24k_bytes, turn_id, self._ensure_sentence_id(turn_id))
 
     def _handle_interrupted(self):
         if self._relay: self._relay.interrupt()
 
     def _handle_turn_closed(self, turn_id: str):
-        self._turn_sentence_ids.pop(turn_id, None)
-        self._turn_start_ms.pop(turn_id, None)
+        self._drop_turn_state(turn_id)
         if self._relay: self._relay.finish_turn(turn_id)
 
     def _handle_live_error(self, code: str, message: str):
         emit_gemini_pipeline_error(self.direction.value, "api_key" if code == "auth" else "network", message)
 
     async def cancel_speech(self, *, announce=False):
-        if self._relay:
-            await self._relay.cancel_all(announce=announce, lock_future=True)
+        if self._relay: await self._relay.cancel_all(announce=announce, lock_future=True)
 
     async def interrupt_speech(self):
-        if self._relay:
-            await self._relay.cancel_all(announce=False, lock_future=False)
+        if self._relay: await self._relay.cancel_all(announce=False, lock_future=False)
 
     async def set_live_captions(self, _enabled: bool) -> None: return
 
     async def stop(self):
         from core.pipeline import translation_manager
 
+        if self._stop_requested:
+            return
+        self._stop_requested = True
         self._stopping = True
         translation_manager.emit("status", {"direction": self.direction.value, "status": "Stopping", "running": True})
         if self._start_time:
@@ -291,10 +292,8 @@ class GeminiLivePipeline:
         self._live_client = None
         await self._typed_sender.close()
         await cancel_background_task(self._live_task)
-        self._live_task = None
         await cancel_background_task(self._typed_task)
-        self._typed_task = None
-        self._typed_pending = 0
+        self._live_task, self._typed_task, self._typed_pending = None, None, 0
         await self.cancel_speech()
         emit_gemini_session_ended(self.direction.value, self._session_id, self._session_name, self._scene, self._sentence_id)
         logger.info("Gemini Live pipeline {} stopped.", self.direction.value)

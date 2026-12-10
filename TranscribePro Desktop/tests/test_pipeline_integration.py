@@ -392,7 +392,7 @@ async def test_pipeline_full_path_does_not_break_when_streaming_tap_is_on(integr
 
     fake_capture = pipeline.capture
     assert fake_capture.started, "capture.start() was not called by pipeline.start()"
-    for callback in (pipeline.vad.process_audio, pipeline._report_volume,
+    for callback in (pipeline._feed_vad, pipeline._report_volume,
                      pipeline.recorder.add_audio_chunk, pipeline._feed_streaming):
         assert callback in fake_capture._callbacks
 

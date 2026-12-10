@@ -64,3 +64,34 @@ export function computeReorderedIds(
   if (remaining.every((id, idx) => id === ids[idx])) return null
   return remaining
 }
+
+/** Toggle a single phrase ID inside a multi-select set without mutating the source set. */
+export function togglePhraseSelection(selectedIds: Set<number>, phraseId: number): Set<number> {
+  const nextSelection = new Set(selectedIds)
+  if (nextSelection.has(phraseId)) nextSelection.delete(phraseId)
+  else nextSelection.add(phraseId)
+  return nextSelection
+}
+
+/** Select all visible phrases unless all visible ones are already checked, preserving hidden selections. */
+export function toggleSelectAllPhrases(selectedIds: Set<number>, visibleIds: number[]): Set<number> {
+  if (visibleIds.length === 0) return new Set(selectedIds)
+  const allVisibleChecked = visibleIds.every((id) => selectedIds.has(id))
+  const nextSelection = new Set(selectedIds)
+  for (const id of visibleIds) {
+    if (allVisibleChecked) nextSelection.delete(id)
+    else nextSelection.add(id)
+  }
+  return nextSelection
+}
+
+/** Drop IDs that no longer exist in the store after single or batch deletions. */
+export function prunePhraseSelection(selectedIds: Set<number>, existingIds: Iterable<number>): Set<number> {
+  if (selectedIds.size === 0) return selectedIds
+  const validSet = new Set(existingIds)
+  const nextSelection = new Set<number>()
+  for (const id of selectedIds) {
+    if (validSet.has(id)) nextSelection.add(id)
+  }
+  return nextSelection.size === selectedIds.size ? selectedIds : nextSelection
+}

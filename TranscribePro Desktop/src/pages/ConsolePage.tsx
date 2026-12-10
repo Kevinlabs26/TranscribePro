@@ -11,7 +11,7 @@ import { useNavigate } from 'react-router-dom'
 import { SubtitlePanel } from '../components/SubtitlePanel'
 import { api } from '../api/client'
 import { useTranslation } from '../i18n'
-import type { Direction, SubtitleEntry, SubtitleCopyProgress, WSEvent, TranslationResult, StatusData, ErrorData, SessionEndedData, AsrPartialData, MeetingBrief, SpeechOutputData, AppSettings } from '../types'
+import type { Direction, SubtitleEntry, SubtitleCopyProgress, WSEvent, TranslationResult, StatusData, ErrorData, SessionEndedData, AsrPartialData, MeetingBrief, SpeechOutputData, AppSettings, SendMonitorMode } from '../types'
 import {
   EarIcon, MessageIcon, SwapIcon,
   PlayIcon, StopIcon, CloseIcon, SlidersIcon, SettingsIcon, SplitViewIcon, KeyboardIcon, ChatIcon,
@@ -73,7 +73,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const [receiveOutputDevices, setReceiveOutputDevices] = useState<{ id: string; name: string }[]>([])
   const [receiveTtsEnabled, setReceiveTtsEnabled] = useState(false)
   const [receiveTtsOutputDevice, setReceiveTtsOutputDevice] = useState('system')
-  const [receiveTtsVolume, setReceiveTtsVolume] = useState(100)
+  const [receiveTtsVolume, setReceiveTtsVolume] = useState(70)
   const [routes, setRoutes] = useState(DEFAULT_ROUTES)
   const [routesReady, setRoutesReady] = useState(false)
   const { source: languageSource, target: languageTarget, device: selectedDevice } = routes[streamType]
@@ -83,6 +83,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const setLanguageSource = (source: string) => updateRoute({ source })
   const setLanguageTarget = (target: string) => updateRoute({ target })
   const [selectedOutputDevice, setSelectedOutputDevice] = useState('default')
+  const [sendMonitorMode, setSendMonitorMode] = useState<SendMonitorMode>('off')
   const [virtualCableDetected, setVirtualCableDetected] = useState<boolean | null>(null)
   const [testingOutput, setTestingOutput] = useState(false)
   const [typedOpen, setTypedOpen] = useState(false)
@@ -197,7 +198,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
 
         const send: { label: string; val: string }[] = [{ label: t('receive.device_default_mic', 'Default Microphone'), val: 'mic:default' }]
         for (const mic of d.microphones)
-          if (!mac || !mic.name.startsWith('BlackHole ')) send.push({ label: mic.name, val: `mic:${mic.id}` })
+          if (!mic.is_loopback) send.push({ label: mic.name, val: `mic:${mic.id}` })
         setSendDevices(send)
 
         const outputs = [
@@ -285,12 +286,6 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         setProcesses(list)
         setProcessHelperOk(info.helper_ok !== false)
         setProcessListSource(info.source || 'none')
-        // Keep current selection even if the process is briefly silent / missing
-        setSelectedProcess((prev) => {
-          if (!prev) return prev
-          if (list.some((p) => String(p.pid) === String(prev))) return prev
-          return prev
-        })
       })
       .catch(() => {
         setProcesses([])
@@ -300,12 +295,14 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   }, [])
 
   useEffect(() => {
-    if (macAudio || !advancedOpen || streamStatus.receive.running) return
+    const showReceiveApps = advancedOpen && !streamStatus.receive.running
+    const showSendApps = streamType === 'send' && !streamStatus.send.running
+    if (macAudio || (!showReceiveApps && !showSendApps)) return
     refreshProcesses()
     // WASAPI sessions only appear while audio is active; poll only while the scope picker is open.
     const timer = window.setInterval(refreshProcesses, 8000)
     return () => window.clearInterval(timer)
-  }, [macAudio, advancedOpen, streamStatus.receive.running, refreshProcesses])
+  }, [macAudio, advancedOpen, streamType, streamStatus.receive.running, streamStatus.send.running, refreshProcesses])
 
  // WS 
   const handleEvent = useCallback((ev: WSEvent) => {
@@ -447,7 +444,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       await api.updateSettings({
         last_send_source_lang: source,
         last_send_target_lang: target,
-        last_send_input_device: device,
+        last_send_input_device: device.startsWith('mic:') ? device : undefined,
         last_send_output_device: macAudio ? 'vb-cable' : selectedOutputDevice,
         last_send_transcribe_only: transcribeOnly,
         tts_mute: false,
@@ -465,7 +462,8 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           }
         : {
             last_send_source_lang: source, last_send_target_lang: target,
-            last_send_input_device: device, last_send_output_device: macAudio ? 'vb-cable' : selectedOutputDevice,
+            last_send_input_device: device.startsWith('mic:') ? device : undefined,
+            last_send_output_device: macAudio ? 'vb-cable' : selectedOutputDevice,
             last_send_transcribe_only: transcribeOnly,
           }
       ).catch((error: Error) => pushToast({
@@ -535,7 +533,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           },
           send: {
             ...current.send,
-            device: saved.last_send_input_device || current.send.device,
+            device: saved.last_send_input_device?.startsWith('mic:') ? saved.last_send_input_device : current.send.device,
             ...(saved.remember_language && {
               source: saved.last_send_source_lang || current.send.source,
               target: saved.last_send_target_lang || current.send.target,
@@ -548,7 +546,8 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         setTtsMuted(saved.tts_mute ?? false)
         setReceiveTtsEnabled(saved.receive_tts_enabled ?? false)
         setReceiveTtsOutputDevice(saved.receive_tts_output_device || 'system')
-        setReceiveTtsVolume(saved.receive_tts_volume ?? 100)
+        setReceiveTtsVolume(saved.receive_tts_volume ?? 70)
+        setSendMonitorMode(saved.send_monitor_mode || 'off')
         setRoutesReady(true)
       }).catch(() => {
         if (active) retry = window.setTimeout(load, 2000)
@@ -1077,13 +1076,27 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         )) : (
           <div className="ctrl-row ctrl-row--devices" style={{ flexWrap: 'wrap', gap: 12 }}>
             <div className="ctrl-field">
-              <span className="ctrl-label">{t('receive.device_label', 'Device')}</span>
-              <select className="ctrl-select ctrl-select--compact" aria-label={t('receive.device_label', 'Device')} value={inputDevice} onChange={(e) => {
+              <span className="ctrl-label">{t('console.send_input_source', 'Audio input')}</span>
+              <select className="ctrl-select ctrl-select--compact" aria-label={t('console.send_input_source', 'Audio input')} value={inputDevice} onChange={(e) => {
                 setSelectedDevice(e.target.value)
-                saveSendRoute({ last_send_input_device: e.target.value })
+                if (e.target.value.startsWith('mic:')) saveSendRoute({ last_send_input_device: e.target.value })
               }} disabled={running}>
-                {!devices.some((device) => device.val === inputDevice) && <option value={inputDevice}>{inputDevice}</option>}
-                {devices.map((d, i) => <option key={i} value={d.val}>{d.label}</option>)}
+                {!sendDevices.some((device) => device.val === inputDevice)
+                  && !(macAudio && inputDevice === 'system:default')
+                  && !processes.some((process) => `app:${process.pid}` === inputDevice) && (
+                  <option value={inputDevice}>{inputDevice.startsWith('app:')
+                    ? t('console.audio_scope_sticky', 'Selected app (idle)') : inputDevice}</option>
+                )}
+                <optgroup label={t('console.send_input_microphones', 'Microphones')}>
+                  {sendDevices.map((device) => <option key={device.val} value={device.val}>{device.label}</option>)}
+                </optgroup>
+                <optgroup label={t('console.send_input_playback', 'Computer playback')}>
+                  {macAudio ? <option value="system:default">BlackHole 16ch</option> : (
+                    processes.length ? processes.map((process) => (
+                      <option key={process.pid} value={`app:${process.pid}`}>{process.name} · {process.pid}</option>
+                    )) : <option disabled>{t('console.send_input_playback_empty', 'Play audio in an app to list it')}</option>
+                  )}
+                </optgroup>
               </select>
             </div>
             {showSpeechRoute && <div className="ctrl-field">
@@ -1132,6 +1145,24 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
                   void api.updateSettings(patch).catch(() => {})
                 }}
               />
+            </div>}
+            {showSpeechRoute && <div className="ctrl-field" title={t('console.send_monitor_hint', 'Only active when speaking through VB-CABLE / BlackHole; switches live without restarting.')}>
+              <span className="ctrl-label">{t('console.send_monitor_label', 'Local monitor')}</span>
+              <select
+                className="ctrl-select ctrl-select--compact"
+                aria-label={t('console.send_monitor_label', 'Local monitor')}
+                value={sendMonitorMode}
+                disabled={!routesReady || (!macAudio && outputDevice !== 'vb-cable' && outputDevice !== 'default')}
+                onChange={(e) => {
+                  const nextMode = e.target.value as SendMonitorMode
+                  setSendMonitorMode(nextMode)
+                  void api.updateSettings({ send_monitor_mode: nextMode }).catch(() => {})
+                }}
+              >
+                <option value="off">{t('console.send_monitor_off', 'Off')}</option>
+                <option value="chime">{t('console.send_monitor_chime', 'End chime')}</option>
+                <option value="monitor">{t('console.send_monitor_headset', 'Headset monitor')}</option>
+              </select>
             </div>}
             <div className="ctrl-field">
               <span className="ctrl-label">{t('receive.lang_label', 'Language')}</span>

@@ -16,11 +16,16 @@ interface PhraseToolbarProps {
   onExport: (fmt: 'json' | 'csv') => void
   isPlaying: boolean
   onStopPlayback: () => void
+  batchMode?: boolean
+  selectedCount?: number
+  hasPhrases?: boolean
+  onToggleBatchMode?: () => void
 }
 
 export const PhraseToolbar: React.FC<PhraseToolbarProps> = ({
   popout, alwaysOnTop, onToggleAlwaysOnTop, search, onSearchChange, targetLang, onTargetLangChange,
   onAdd, onImportFile, onExport, isPlaying, onStopPlayback,
+  batchMode = false, selectedCount = 0, hasPhrases = false, onToggleBatchMode,
 }) => {
   const { t } = useTranslation()
   const fileRef = useRef<HTMLInputElement | null>(null)
@@ -64,6 +69,18 @@ export const PhraseToolbar: React.FC<PhraseToolbarProps> = ({
             onClick={() => window.electronAPI?.togglePhraseWindow?.()}
           >
             {t('phrases.popout', '2nd screen')}
+          </button>
+        )}
+        {onToggleBatchMode && (
+          <button
+            type="button"
+            className={`ph-btn ph-btn--ghost${batchMode || selectedCount > 0 ? ' is-active' : ''}`}
+            disabled={!hasPhrases && !batchMode && selectedCount === 0}
+            onClick={onToggleBatchMode}
+          >
+            {batchMode || selectedCount > 0
+              ? t('phrases.batch_done', 'Done')
+              : t('phrases.batch_manage', 'Batch')}
           </button>
         )}
         <details className="ph-more" ref={moreRef}>

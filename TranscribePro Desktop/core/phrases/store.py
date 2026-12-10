@@ -8,6 +8,7 @@ import threading
 from typing import Any, Dict, List, Optional
 
 from config import DATA_DIR
+from core.phrases.batch_ops import batch_delete_phrase_rows, batch_update_phrase_rows
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
@@ -119,8 +120,12 @@ class PhraseStore:
         if not clean:
             raise ValueError("Category name cannot be empty.")
         conn = self._get_conn()
-        cur = conn.execute("UPDATE phrase_categories SET name = ? WHERE id = ?", (clean, category_id))
-        conn.commit()
+        try:
+            cur = conn.execute("UPDATE phrase_categories SET name = ? WHERE id = ?", (clean, category_id))
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            conn.rollback()
+            raise ValueError("Category name already exists.") from exc
         if cur.rowcount == 0:
             return None
         row = conn.execute("""
@@ -214,12 +219,16 @@ class PhraseStore:
         fav = 1 if payload.get("favorite") else 0
         conn = self._get_conn()
         max_order = conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM phrases").fetchone()[0]
-        cur = conn.execute(
-            """INSERT INTO phrases (category_id, step_group, source_text, target_text, target_lang, favorite, sort_order)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (cat_id, step, source, target, lang, fav, max_order + 1),
-        )
-        conn.commit()
+        try:
+            cur = conn.execute(
+                """INSERT INTO phrases (category_id, step_group, source_text, target_text, target_lang, favorite, sort_order)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (cat_id, step, source, target, lang, fav, max_order + 1),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            conn.rollback()
+            raise ValueError("Invalid or duplicate phrase category.") from exc
         return self.get_phrase(int(cur.lastrowid)) or {}
 
     def update_phrase(self, phrase_id: int, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -236,12 +245,16 @@ class PhraseStore:
         lang = _clean_text(payload.get("target_lang", current["target_lang"]) or "fr", 20) or "fr"
         fav = 1 if payload.get("favorite", current["favorite"]) else 0
         conn = self._get_conn()
-        conn.execute(
-            """UPDATE phrases SET category_id=?, step_group=?, source_text=?, target_text=?,
-               target_lang=?, favorite=?, updated_at=datetime('now','localtime') WHERE id=?""",
-            (cat_id, step, source, target, lang, fav, phrase_id),
-        )
-        conn.commit()
+        try:
+            conn.execute(
+                """UPDATE phrases SET category_id=?, step_group=?, source_text=?, target_text=?,
+                   target_lang=?, favorite=?, updated_at=datetime('now','localtime') WHERE id=?""",
+                (cat_id, step, source, target, lang, fav, phrase_id),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            conn.rollback()
+            raise ValueError("Invalid or duplicate phrase category.") from exc
         return self.get_phrase(phrase_id)
 
     def delete_phrase(self, phrase_id: int) -> bool:
@@ -251,18 +264,28 @@ class PhraseStore:
         return cur.rowcount > 0
 
     def batch_delete_phrases(self, ids: List[int]) -> int:
-        valid = [int(i) for i in ids if isinstance(i, int) and not isinstance(i, bool)]
-        if not valid:
-            return 0
+        return batch_delete_phrase_rows(self._get_conn(), ids)
+
+    def batch_update_phrases(
+        self,
+        ids: List[int],
+        *,
+        update_category: bool = False,
+        category_id: Optional[int] = None,
+        favorite: Optional[bool] = None,
+    ) -> int:
         conn = self._get_conn()
-        total_deleted = 0
-        for offset in range(0, len(valid), 500):
-            batch = valid[offset:offset + 500]
-            placeholders = ",".join("?" for _ in batch)
-            cur = conn.execute(f"DELETE FROM phrases WHERE id IN ({placeholders})", batch)
-            total_deleted += cur.rowcount
-        conn.commit()
-        return total_deleted
+        try:
+            return batch_update_phrase_rows(
+                conn,
+                ids,
+                update_category=update_category,
+                category_id=category_id,
+                favorite=favorite,
+            )
+        except sqlite3.IntegrityError as exc:
+            conn.rollback()
+            raise ValueError("Invalid or duplicate phrase category.") from exc
 
     def reorder_phrases(self, ordered_ids: List[int]) -> int:
         valid = self._normalize_id_list(ordered_ids)

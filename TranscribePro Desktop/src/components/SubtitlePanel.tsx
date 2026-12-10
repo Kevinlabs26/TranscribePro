@@ -22,6 +22,12 @@ import { useTranslation } from '../i18n'
 import { api } from '../api/client'
 import { colorOptions } from '../shared/constants'
 import { createGlossaryHighlighter } from '../shared/glossaryHighlight'
+import {
+  broadcastAndSaveSubtitleDisplay,
+  getSubtitleDisplayRevision,
+  shouldApplySubtitleEvent,
+  type SubtitleDisplayPatch,
+} from '../shared/subtitleDisplaySync'
 import { toSimplifiedChinese } from '../shared/zhSimplified'
 import {
   mergeForDisplay as mergeEntries,
@@ -132,6 +138,8 @@ export const SubtitlePanel: React.FC<Props> = React.memo(({
   const [mode, setMode] = useState('bilingual')
   const [mergeLevel, setMergeLevel] = useState<MergeLevel>(() => loadMergeLevel())
   const [fontSize, setFontSize] = useState(13)
+  const fontSizeRef = useRef(13)
+  const lastAppliedRevRef = useRef(getSubtitleDisplayRevision())
   const [textColor, setTextColor] = useState('#ececec')
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(getCurrentResolvedTheme)
   const [displayOpen, setDisplayOpen] = useState(false)
@@ -171,16 +179,26 @@ export const SubtitlePanel: React.FC<Props> = React.memo(({
   }, [streamType, copyProgress.scope])
 
   useEffect(() => {
+    const fetchStartRev = getSubtitleDisplayRevision()
     api.getSettings().then((settings) => {
-      setFontSize(settings.subtitle_panel_font_size ?? 13)
+      if (getSubtitleDisplayRevision() !== fetchStartRev) return
+      const nextFontSize = settings.subtitle_panel_font_size ?? 13
+      fontSizeRef.current = nextFontSize
+      setFontSize(nextFontSize)
       setTextColor(settings.subtitle_color ?? '#ececec')
       setMode(settingToMode(settings.subtitle_mode))
     }).catch(() => {})
     const syncSettings = (event: Event) => {
-      const settings = (event as CustomEvent<Record<string, unknown>>).detail
-      if (typeof settings?.subtitle_panel_font_size === 'number') setFontSize(settings.subtitle_panel_font_size)
-      if (typeof settings?.subtitle_color === 'string') setTextColor(settings.subtitle_color)
-      if (typeof settings?.subtitle_mode === 'string') setMode(settingToMode(settings.subtitle_mode))
+      const detail = (event as CustomEvent<Record<string, unknown>>).detail
+      const { apply, nextRev } = shouldApplySubtitleEvent(detail, lastAppliedRevRef.current)
+      lastAppliedRevRef.current = nextRev
+      if (!apply) return
+      if (typeof detail?.subtitle_panel_font_size === 'number') {
+        fontSizeRef.current = detail.subtitle_panel_font_size
+        setFontSize(detail.subtitle_panel_font_size)
+      }
+      if (typeof detail?.subtitle_color === 'string') setTextColor(detail.subtitle_color)
+      if (typeof detail?.subtitle_mode === 'string') setMode(settingToMode(detail.subtitle_mode))
     }
     window.addEventListener('subtitle-settings-change', syncSettings)
     return () => window.removeEventListener('subtitle-settings-change', syncSettings)
@@ -300,20 +318,25 @@ export const SubtitlePanel: React.FC<Props> = React.memo(({
     [entries],
   )
 
-  const updateSubtitleSetting = (patch: Record<string, unknown>) => {
-    api.updateSettings(patch as any)
-      .then(() => window.dispatchEvent(new CustomEvent('subtitle-settings-change', { detail: patch })))
-      .catch((exc: any) => {
+  const updateSubtitleSetting = (patch: SubtitleDisplayPatch) => {
+    const rev = broadcastAndSaveSubtitleDisplay(
+      patch,
+      (merged) => api.updateSettings(merged as any),
+      (exc: any) => {
         toast(
           exc?.message || t('subtitle.save_failed', 'Could not save subtitle setting'),
           'error',
         )
-      })
+      },
+    )
+    lastAppliedRevRef.current = rev
   }
 
   const adjustFs = (delta: number) => {
-    const value = Math.min(24, Math.max(10, fontSize + delta))
-    if (value === fontSize) return
+    const currentSize = fontSizeRef.current
+    const value = Math.min(24, Math.max(10, currentSize + delta))
+    if (value === currentSize) return
+    fontSizeRef.current = value
     setFontSize(value)
     updateSubtitleSetting({ subtitle_panel_font_size: value })
   }

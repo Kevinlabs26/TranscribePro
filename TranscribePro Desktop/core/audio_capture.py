@@ -8,6 +8,7 @@ import sys
 import subprocess
 import tempfile
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import List, Optional
 from loguru import logger
@@ -56,6 +57,7 @@ class AudioDevice:
     is_loopback: bool = False
     sample_rate: int = 16000
 
+
 class SystemAudioCapture:
     def __init__(self, device_name=None, sample_rate=16000, channels=1):
         self.device_name = device_name
@@ -66,6 +68,7 @@ class SystemAudioCapture:
         self._thread = None
         self._ready = threading.Event()
         self._error = None
+        self.playback_canceller = None
 
     def add_callback(self, cb):
         self._callbacks.append(cb)
@@ -123,12 +126,16 @@ class SystemAudioCapture:
 
             # Record in 30ms frames (480 frames @ 16kHz)
             frame_size = 480
+            if self.playback_canceller is not None:
+                self.playback_canceller.reset()
             with loopback.recorder(samplerate=self.sample_rate, channels=self.channels) as r:
                 self._ready.set()
                 while self._running:
                     chunk = r.record(numframes=frame_size)
                     if chunk is not None and len(chunk) > 0:
                         data = np.mean(chunk, axis=1, dtype=np.float32) if chunk.ndim > 1 else chunk.astype(np.float32)
+                        if self.playback_canceller is not None:
+                            data = self.playback_canceller.cancel_frame(data)
                         for cb in self._callbacks:
                             cb(data)
         except Exception as e:
@@ -148,7 +155,14 @@ class SystemAudioCapture:
             return []
         import soundcard as sc
         devices = []
+        com_initialized = False
+        ole32 = None
         try:
+            # FastAPI worker threads do not initialize COM by default; initialize MTA before calling soundcard.
+            if os.name == "nt":
+                import ctypes
+                ole32 = ctypes.OleDLL("ole32")
+                com_initialized = ole32.CoInitializeEx(None, 0) in (0, 1)
             for spk in sc.all_speakers():
                 devices.append(AudioDevice(
                     id=f"system:{spk.name}",
@@ -156,8 +170,12 @@ class SystemAudioCapture:
                     is_input=True,
                     is_loopback=True
                 ))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(f"SystemAudioCapture.list_devices failed: {exc}")
+        finally:
+            if com_initialized and ole32 is not None:
+                with suppress(Exception):
+                    ole32.CoUninitialize()
         return devices
 
     # Soft cache: Windows only reports sessions while an app has audio open;
@@ -173,7 +191,7 @@ class SystemAudioCapture:
         "services.exe", "lsass.exe", "svchost.exe", "fontdrvhost.exe",
         "dwm.exe", "sihost.exe", "taskhostw.exe", "shellexperiencehost.exe",
         "startmenuexperiencehost.exe", "searchhost.exe", "runtimebroker.exe",
-        "audiodg.exe", "conhost.exe", "explorer.exe",
+        "audiodg.exe", "conhost.exe", "explorer.exe", "applicationloopback.exe",
     }
     # Used only when the WASAPI helper is missing/crashes — better than an empty UI.
     _FALLBACK_APP_NAMES = {
@@ -325,15 +343,37 @@ def decode_aligned_stereo_pcm16(raw: bytes):
 
 
 class ProcessAudioCapture:
-    def __init__(self, process_id, sample_rate=16000):
-        self.process_id = process_id
+    def __init__(self, process_id, sample_rate=16000, mode="includetree"):
+        if mode not in ("includetree", "excludetree"):
+            raise ValueError(f"Unsupported process capture mode: {mode!r}")
+        if isinstance(process_id, bool):
+            raise ValueError("Invalid process_id for ProcessAudioCapture")
+        if isinstance(process_id, str):
+            if not process_id.isdecimal() or len(process_id) > 10:
+                raise ValueError("Invalid process_id for ProcessAudioCapture")
+            normalized_pid = int(process_id)
+        elif isinstance(process_id, int):
+            normalized_pid = process_id
+        else:
+            raise ValueError("Invalid process_id for ProcessAudioCapture")
+        if not (0 < normalized_pid < 2**32):
+            raise ValueError("Invalid process_id for ProcessAudioCapture")
+        self.process_id = normalized_pid
         self.sample_rate = sample_rate
+        self.mode = mode
         self._callbacks = []
         self._running = False
         self._thread = None
         self._ready = threading.Event()
         self._error = None
+        self.playback_canceller = None
         self._process = None
+
+    @staticmethod
+    def helper_available() -> bool:
+        """Return True on Windows when the bundled WASAPI process-loopback helper exists."""
+        helper = os.path.join(os.path.dirname(os.path.dirname(__file__)), "native", "bin", "ApplicationLoopback.exe")
+        return os.name == "nt" and os.path.exists(helper)
 
     def add_callback(self, cb):
         self._callbacks.append(cb)
@@ -422,9 +462,12 @@ class ProcessAudioCapture:
             pass
 
     def _run(self):
+        from core.win_job import attach_process_to_kill_on_close_job, close_job_handle
+
         temp_dir = None
         wav_path = None
         wav_stream = None
+        job_handle = None
         try:
             helper = os.path.join(os.path.dirname(os.path.dirname(__file__)), "native", "bin", "ApplicationLoopback.exe")
             if not os.path.exists(helper):
@@ -432,7 +475,8 @@ class ProcessAudioCapture:
             # Allocate a private temp directory so the WAV filename is not subject to TOCTOU races.
             temp_dir = tempfile.mkdtemp(prefix="transcribepro_loopback_")
             wav_path = os.path.join(temp_dir, "loopback.wav")
-            self._process = subprocess.Popen([helper, str(self.process_id), "includetree", wav_path], creationflags=subprocess.CREATE_NO_WINDOW)
+            self._process = subprocess.Popen([helper, str(self.process_id), self.mode, wav_path], creationflags=subprocess.CREATE_NO_WINDOW)
+            job_handle = attach_process_to_kill_on_close_job(getattr(self._process, "pid", 0) or 0)
             offset = 44
             # Source rate is read once from the WAV header (bytes 24-27, little-endian uint32).
             source_rate = 0
@@ -481,6 +525,7 @@ class ProcessAudioCapture:
                     self._process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     logger.warning("Application loopback helper still holds its temporary WAV")
+            close_job_handle(job_handle)
             if temp_dir and os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -489,6 +534,8 @@ class MicrophoneCapture:
         self.device_id = device_id
         self.sample_rate = sample_rate
         self.channels = channels
+        self.uses_virtual_cable = False
+        self.filter_system_playback = False
         self._callbacks = []
         self._stream = None
 
@@ -514,26 +561,44 @@ class MicrophoneCapture:
                 raise AudioDeviceError(f"Audio input is unavailable: {self.device_id}")
             return index
 
+    @staticmethod
+    def is_playback_input(name: str) -> bool:
+        return name.casefold().startswith((
+            "blackhole ", "cable output", "cable out 16ch", "stereo mix",
+            "立体声混音", "mixage stéréo", "what u hear",
+        ))
+
     def start(self):
         if self._stream:
             return
         
         try:
             dev_idx = self.input_device()
+            name = ""
+            with suppress(sd.PortAudioError):
+                name = sd.query_devices(dev_idx, "input")["name"].casefold()
+            if MAC_AUDIO:
+                self.uses_virtual_cable = name.startswith("blackhole ")
+            else:
+                self.uses_virtual_cable = (
+                    name.startswith(("cable output (", "cable out 16ch ("))
+                    and "vb-audio virtual" in name
+                )
+            if self.filter_system_playback and self.is_playback_input(name):
+                raise RuntimeError("Select a physical microphone or choose the playback app as your input.")
+
+            def dispatch(data: np.ndarray):
+                for cb in self._callbacks:
+                    cb(data)
 
             if MAC_AUDIO:
                 from core.mac_audio_fallback import open_mac_input_stream
 
-                def dispatch(mono: np.ndarray):
-                    for cb in self._callbacks:
-                        cb(mono)
-
                 self._stream = open_mac_input_stream(sd, dev_idx, self.sample_rate, self.channels, dispatch)
             else:
-                def callback(indata, frames, time, status):
+                def callback(indata, frames, timing, status):
                     data = indata.mean(axis=1) if self.channels > 1 else indata[:, 0].copy()
-                    for cb in self._callbacks:
-                        cb(data)
+                    dispatch(data)
 
                 self._stream = sd.InputStream(
                     device=dev_idx,
@@ -580,14 +645,14 @@ class MicrophoneCapture:
                             id=str(i),
                             name=name,
                             is_input=True,
-                            is_loopback=False
+                            is_loopback=MicrophoneCapture.is_playback_input(name)
                         ))
         except Exception:
             pass
         return devices
 
 class AudioPlayback:
-    ECHO_TAIL_SECONDS = 0.3
+    ECHO_TAIL_SECONDS = 0.6
 
     def __init__(self, device_id=None, *, role="send", isolated_stream=False):
         self.device_id = device_id
@@ -622,6 +687,17 @@ class AudioPlayback:
 
     def blocks_microphone(self):
         return not self.uses_virtual_cable and time.monotonic() < self._echo_until
+
+    def blocks_receive_capture(self) -> bool:
+        from config import settings
+
+        if self.blocks_microphone():
+            return True
+        return (
+            self.role == "send"
+            and settings.send_monitor_mode == "monitor"
+            and time.monotonic() < self._echo_until
+        )
 
     @staticmethod
     def _is_cable_playback(name):
@@ -769,18 +845,33 @@ class AudioPlayback:
                         device=device, extra_settings=extra,
                     )
                 self._echo_until = float("inf")
+                monitor_sink = None
+                completed_cleanly = False
+                if self.role == "send" and self.uses_virtual_cable:
+                    from core.send_monitor import maybe_open_send_monitor, maybe_play_send_chime
+
+                    monitor_sink = maybe_open_send_monitor(sd, out_rate, out_ch, MAC_AUDIO)
                 try:
                     stream.start()
+                    receive_canceller = None
+                    if self.role == "receive":
+                        from core.loopback_aec import get_receive_playback_canceller
+
+                        receive_canceller = get_receive_playback_canceller()
                     while samples is not None and enabled():
                         gain = self.volume_percent() / 100
                         out_samples = samples * gain
                         if MAC_AUDIO and out_rate != sample_rate:
                             out_samples = resample_mono_float32(out_samples, sample_rate, out_rate)
+                        if receive_canceller is not None:
+                            receive_canceller.push_playback(out_samples, out_rate)
                         if out_ch > 1:
                             frame_block = np.repeat(out_samples.reshape(-1, 1), out_ch, axis=1)
                         else:
                             frame_block = out_samples.reshape(-1, 1)
                         stream.write(frame_block)
+                        if monitor_sink is not None:
+                            monitor_sink.push(frame_block)
                         if notify_started:
                             notify_started()
                             notify_started = None
@@ -792,8 +883,15 @@ class AudioPlayback:
                     if not enabled():
                         return False
                     stream.stop()
+                    completed_cleanly = True
                     return True
                 finally:
+                    if monitor_sink is not None:
+                        monitor_sink.close(abort=not completed_cleanly)
+                    if completed_cleanly and self.role == "send" and self.uses_virtual_cable:
+                        from core.send_monitor import maybe_play_send_chime
+
+                        maybe_play_send_chime(sd, MAC_AUDIO)
                     try:
                         if stream.active:
                             stream.abort()
@@ -886,30 +984,49 @@ class AudioPlayback:
                 if self._aborted.is_set() or self.is_muted():
                     return False
                 self._echo_until = float("inf")
+                if self.role == "send" and self.uses_virtual_cable:
+                    from core.send_monitor import maybe_play_send_chime, play_send_monitor_buffer_async
+
+                    play_send_monitor_buffer_async(sd, samples, sample_rate, MAC_AUDIO, self._aborted)
                 try:
                     if MAC_AUDIO:
                         from core.mac_audio_fallback import play_mac_audio_buffer
 
-                        return play_mac_audio_buffer(
+                        completed = play_mac_audio_buffer(
                             sd, samples, sample_rate, device, extra, self._aborted, notify_started
                         )
-                    if self.role in ("receive", "preview") or self.isolated_stream:
+                    elif self.role in ("receive", "preview") or self.isolated_stream:
                         from core.receive_playback import play_output_stream_buffer
 
-                        return play_output_stream_buffer(
-                            sd, samples, sample_rate, device, extra, self._aborted, notify_started
+                        on_chunk = None
+                        if self.role == "receive":
+                            from core.loopback_aec import get_receive_playback_canceller
+
+                            on_chunk = get_receive_playback_canceller().push_playback
+                        completed = play_output_stream_buffer(
+                            sd, samples, sample_rate, device, extra, self._aborted, notify_started,
+                            on_chunk_written=on_chunk,
                         )
-                    sd.play(samples, sample_rate, device=device, extra_settings=extra)
-                    if notify_started:
-                        notify_started()
-                    stream = sd.get_stream()
-                    while stream.active:
-                        if self._aborted.wait(0.03):
-                            stream.abort()
-                            stream.close()
-                            return False
-                    sd.wait()
-                    return not self._aborted.is_set()
+                    else:
+                        sd.play(samples, sample_rate, device=device, extra_settings=extra)
+                        if notify_started:
+                            notify_started()
+                        stream = sd.get_stream()
+                        completed = True
+                        while stream.active:
+                            if self._aborted.wait(0.03):
+                                stream.abort()
+                                stream.close()
+                                completed = False
+                                break
+                        if completed:
+                            sd.wait()
+                            completed = not self._aborted.is_set()
+                    if completed and self.role == "send" and self.uses_virtual_cable:
+                        from core.send_monitor import maybe_play_send_chime
+
+                        maybe_play_send_chime(sd, MAC_AUDIO)
+                    return completed
                 finally:
                     self._echo_until = time.monotonic() + self.ECHO_TAIL_SECONDS
         finally:

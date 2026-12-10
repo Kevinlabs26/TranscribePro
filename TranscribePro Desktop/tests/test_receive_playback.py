@@ -78,8 +78,18 @@ def test_macos_list_receive_devices_excludes_blackhole_and_rejects_blackhole_sel
     assert dev_idx is None
     assert info["name"] == "MacBook Speakers"
 
-    with pytest.raises(AudioDeviceError, match="not BlackHole"):
+    with pytest.raises(AudioDeviceError, match="headphones or speakers"):
         audio_capture.AudioPlayback("2", role="receive").check_device()
+
+
+def test_windows_receive_playback_rejects_virtual_cable_as_default_output(monkeypatch):
+    monkeypatch.setattr(audio_capture, "MAC_AUDIO", False)
+    monkeypatch.setattr(audio_capture.sd, "query_devices", lambda *_args: {
+        "name": "CABLE Input (VB-Audio Virtual Cable)",
+    })
+
+    with pytest.raises(AudioDeviceError, match="headphones or speakers"):
+        audio_capture.AudioPlayback("system", role="receive").check_device()
 
 
 @pytest.mark.asyncio
@@ -255,3 +265,11 @@ async def test_classic_receive_pipeline_speaks_translation_with_receive_directio
     assert spoken == [("你好", "zh", "system")]
     assert any(ev == "speech_output" and data["direction"] == "receive" and data["status"] == "played" for ev, data in events)
     await pipe.cancel_speech()
+
+
+def test_default_receive_tts_volume_is_70_while_send_tts_stays_100():
+    from config import Settings
+
+    defaults = Settings()
+    assert defaults.receive_tts_volume == 70
+    assert defaults.tts_volume == 100

@@ -18,7 +18,9 @@ import { CloseIcon, CheckCircleIcon } from '../components/Icons'
 import { SettingsSection } from '../components/SettingsSection'
 import { GoogleTtsSetup } from '../components/GoogleTtsSetup'
 import { GeminiLiveSettings } from '../components/GeminiLiveSettings'
+import { ProviderBrandIcon } from '../components/ProviderBrandIcon'
 import { ProviderModelPicker } from '../components/ProviderModelPicker'
+import { ProviderSidebar } from '../components/ProviderSidebar'
 import { SubtitleSettingsPreview } from '../components/SubtitleSettingsPreview'
 import { useFeedback } from '../components/AppFeedback'
 import { normalizeSubtitleMode } from '../shared/subtitleMode'
@@ -1008,50 +1010,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               </div>
             </div>
             <div className="provider-panel">
-              <aside className="provider-list" aria-label={t('settings.api.profiles_title', 'Providers')}>
-                <div className="provider-list-title">{t('settings.api.providers', 'Providers')}</div>
-                {(settings.provider_profiles || []).map((profile) => (
-                  <button
-                    type="button"
-                    key={profile.id}
-                    className={`provider-list-item ${profile.id === selectedProviderId ? 'active' : ''}`}
-                    onClick={() => setSelectedProviderId(profile.id)}
-                  >
-                    <span className="provider-list-name">{profile.name}</span>
-                    <span className={`provider-state provider-state--${providerTests[profile.id] || 'configured'}`}>
-                      {providerTests[profile.id] === 'verified'
-                        ? t('settings.api.state_verified', 'Test passed')
-                        : providerTests[profile.id] === 'failed'
-                          ? t('settings.api.state_failed', 'Test failed')
-                          : profile.has_api_key || profile.api_key
-                            ? t('settings.api.state_key_saved', 'Key configured')
-                            : t('settings.api.state_untested', 'Not tested')}
-                    </span>
-                  </button>
-                ))}
-                <button type="button" className="provider-add" onClick={() => addProviderProfile()}>
-                  {t('settings.api.add_provider', '+ Add provider')}
-                </button>
-                <div className="provider-presets">
-                  <div className="provider-presets-title">{t('settings.api.quick_add', 'Quick add')}</div>
-                  {PROVIDER_PRESETS.map((p) => (
-                    <button
-                      type="button"
-                      key={p.id}
-                      className="provider-add provider-add--preset"
-                      title={p.local ? `${p.base_url} (no API key needed)` : `Get an API key: ${p.key_url}`}
-                      onClick={() => addProviderProfile(p)}
-                    >
-                      {p.name}
-                    </button>
-                  ))}
-                </div>
-              </aside>
+              <ProviderSidebar
+                profiles={settings.provider_profiles || []}
+                selectedProviderId={selectedProviderId}
+                providerTests={providerTests}
+                onSelectProvider={setSelectedProviderId}
+                onAddProvider={(preset) => addProviderProfile(preset)}
+                t={t}
+              />
               <div className="provider-editor">
                 {selectedProvider ? <>
                   <div className="provider-editor-heading">
                     <div>
-                      <strong>{selectedProvider.name}</strong>
+                      <div className="provider-editor-title">
+                        <ProviderBrandIcon name={selectedProvider.name} baseUrl={selectedProvider.base_url} size={26} />
+                        <strong>{selectedProvider.name}</strong>
+                      </div>
                       <span>{t('settings.api.provider_desc', 'Configure connection info; then select models on the corresponding tab.')}</span>
                     </div>
                     <div className="provider-editor-actions">

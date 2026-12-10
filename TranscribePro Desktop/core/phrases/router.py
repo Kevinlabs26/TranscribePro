@@ -154,6 +154,41 @@ def batch_delete_phrases(d: dict):
     return {"status": "ok", "deleted": deleted}
 
 
+@router.post("/batch-update")
+def batch_update_phrases(d: dict):
+    payload = d or {}
+    ids = payload.get("ids")
+    if not isinstance(ids, list):
+        return JSONResponse({"error": "ids list required."}, status_code=422)
+    if len(ids) > 2000:
+        return JSONResponse({"error": "Too many ids (max 2000)."}, status_code=422)
+    has_category = "category_id" in payload
+    has_favorite = "favorite" in payload
+    if not has_category and not has_favorite:
+        return JSONResponse({"error": "category_id or favorite required."}, status_code=422)
+
+    category_id = None
+    if has_category:
+        raw_cat = payload.get("category_id")
+        if raw_cat not in (None, "", 0):
+            if isinstance(raw_cat, bool) or not isinstance(raw_cat, int) or raw_cat < 0:
+                return JSONResponse({"error": "category_id must be a positive integer or null."}, status_code=422)
+            category_id = raw_cat
+
+    favorite = bool(payload.get("favorite")) if has_favorite else None
+    try:
+        updated = phrase_store.batch_update_phrases(
+            ids,
+            update_category=has_category,
+            category_id=category_id,
+            favorite=favorite,
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+    _notify_phrases_changed()
+    return {"status": "ok", "updated": updated}
+
+
 @router.post("/translate")
 async def translate_phrase(d: dict):
     from core.mt_engine import mt_manager

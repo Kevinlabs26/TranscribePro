@@ -99,6 +99,24 @@ export function usePhrases() {
     await syncReload()
   }, [syncReload])
 
+  const batchDeletePhrases = useCallback(async (ids: number[]) => {
+    const res = await phrasesApi.batchDeletePhrases(ids)
+    await syncReload()
+    return res.deleted
+  }, [syncReload])
+
+  const batchMovePhrases = useCallback(async (ids: number[], categoryId: number | null) => {
+    const res = await phrasesApi.batchUpdatePhrases(ids, { category_id: categoryId })
+    await syncReload()
+    return res.updated
+  }, [syncReload])
+
+  const batchSetFavorite = useCallback(async (ids: number[], favorite: boolean) => {
+    const res = await phrasesApi.batchUpdatePhrases(ids, { favorite })
+    await syncReload()
+    return res.updated
+  }, [syncReload])
+
   const toggleFavorite = useCallback(async (item: PhraseItem) => {
     await phrasesApi.updatePhrase(item.id, { favorite: !item.favorite })
     await syncReload()
@@ -159,6 +177,7 @@ export function usePhrases() {
     targetLangFilter, setTargetLangFilter,
     searchQuery, setSearchQuery,
     reload, play, stopPlayback, savePhrase, removePhrase, toggleFavorite,
+    batchDeletePhrases, batchMovePhrases, batchSetFavorite,
     addCategory, renameCategory, removeCategory,
     movePhraseToCategory, pinPhraseFavorite, reorderPhrases, reorderCategories,
   }

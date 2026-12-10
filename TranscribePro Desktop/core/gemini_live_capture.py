@@ -8,11 +8,20 @@ from uuid import uuid4
 import numpy as np
 
 from config import settings
-from core.audio_capture import MAC_AUDIO, MAC_RECEIVE_DEVICE
+from core.audio_capture import MAC_AUDIO, MAC_RECEIVE_DEVICE, ProcessAudioCapture, SystemAudioCapture
 from core.diagnostics import redact_text
+from core.echo_guard import create_receive_capture, create_send_capture
 from core.gemini_live_protocol import GEMINI_LIVE_INPUT_RATE
 from core.scenes import get_scene, normalize_scene
 from core.session_resume import resolve_resumed_session
+from core.zh_normalize import has_kana_in_chinese_source, normalize_chinese_text
+
+
+def normalize_receive_source_text(source_text: str, source_lang: str) -> str:
+    """Drop stray Japanese kana hallucinations on Chinese RECEIVE and normalize script."""
+    if has_kana_in_chinese_source(source_text, source_lang):
+        return ""
+    return normalize_chinese_text(source_text, source_lang)
 
 
 def build_gemini_glossary_prompt(source_lang: str, target_lang: str) -> str:
@@ -31,22 +40,26 @@ def create_gemini_capture(
     mic_cls,
     process_cls,
     system_cls,
+    receive_tts_enabled: bool = False,
 ):
     """Instantiate the 16 kHz capture stream matching receive/send routing."""
-    if direction_value == "receive" and MAC_AUDIO and not (device_id or "").startswith("mic:"):
-        return mic_cls(device_id=MAC_RECEIVE_DEVICE, sample_rate=GEMINI_LIVE_INPUT_RATE, channels=2)
-    if direction_value == "receive" and process_id:
-        return process_cls(process_id, sample_rate=GEMINI_LIVE_INPUT_RATE)
-    if direction_value == "receive" and (device_id or "").startswith("mic:"):
-        return mic_cls(device_id=device_id.removeprefix("mic:") or None, sample_rate=GEMINI_LIVE_INPUT_RATE)
     if direction_value == "receive":
-        return system_cls(
-            device_name=device_id or settings.audio_monitoring_device,
-            sample_rate=GEMINI_LIVE_INPUT_RATE,
+        return create_receive_capture(
+            device_id,
+            process_id,
+            GEMINI_LIVE_INPUT_RATE,
+            mic_cls=mic_cls,
+            process_cls=process_cls,
+            system_cls=system_cls,
+            mac_audio=MAC_AUDIO,
+            mac_receive_device=MAC_RECEIVE_DEVICE,
+            default_monitor_device=settings.audio_monitoring_device,
+            real_process_cls=ProcessAudioCapture,
+            real_system_cls=SystemAudioCapture,
+            receive_tts_enabled=receive_tts_enabled,
         )
-    return mic_cls(
-        device_id=(device_id or "").removeprefix("mic:") or None,
-        sample_rate=GEMINI_LIVE_INPUT_RATE,
+    return create_send_capture(
+        device_id, GEMINI_LIVE_INPUT_RATE, mic_cls=mic_cls, process_cls=process_cls, mac_audio=MAC_AUDIO,
     )
 
 

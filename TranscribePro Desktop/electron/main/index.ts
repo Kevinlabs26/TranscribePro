@@ -29,6 +29,11 @@ import { phraseWindowManager } from './phrase-window'
 import { setupAutoUpdater } from './updater'
 import { getCompletedUpdate, recordLaunchedVersion } from './update-completion'
 import {
+  applyStartupGpuFallback,
+  attachAppDisplayRecovery,
+  attachMainWindowRecovery,
+} from './window-recovery'
+import {
   isSafeExternalUrl,
   isSafeLocalDirectoryPath,
   isTrustedWindowSender,
@@ -44,6 +49,7 @@ const dataDir = dataDirOverride ? path.resolve(dataDirOverride) : defaultDataDir
 fs.mkdirSync(dataDir, { recursive: true })
 app.setPath('userData', dataDir)
 app.setName(APP_DISPLAY_NAME)
+applyStartupGpuFallback(dataDir)
 
 // Keep one Electron main process in both packaged and development builds.
 // Multiple dev instances share the same daemon port and would repeatedly
@@ -55,6 +61,7 @@ if (!APP_LOCK) {
 }
 
 let mainWindow: BrowserWindow | null = null
+let disposeDisplayRecovery: (() => void) | null = null
 let translationActive = false
 let completedUpdate: string | null = null
 if (app.isPackaged) {
@@ -74,6 +81,21 @@ function resolveAppIcon(): string {
     return path.join(process.resourcesPath, 'build', icon)
   }
   return path.resolve(app.getAppPath(), 'build', icon)
+}
+
+function loadMainWindowContent(targetWindow: BrowserWindow): void {
+  const loadPromise = !app.isPackaged && process.env.VITE_DEV_SERVER_URL
+    ? targetWindow.loadURL(process.env.VITE_DEV_SERVER_URL)
+    : targetWindow.loadFile(path.join(__dirname, '../../../dist/index.html'))
+  loadPromise.catch((loadError) => {
+    logger.error(`Main window loadURL/loadFile rejected: ${loadError}`)
+  })
+}
+
+function reloadMainWindow(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    loadMainWindowContent(mainWindow)
+  }
 }
 
 function createMainWindow(): void {
@@ -96,12 +118,9 @@ function createMainWindow(): void {
   })
 
   protectWindowNavigation(mainWindow)
+  attachMainWindowRecovery(mainWindow, reloadMainWindow)
   // Load web page from dev server URL in development, or fall back to packaged HTML.
-  if (!app.isPackaged && process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL)
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '../../../dist/index.html'))
-  }
+  loadMainWindowContent(mainWindow)
 
  // , 
   mainWindow.once('ready-to-show', () => {
@@ -372,6 +391,7 @@ app.whenReady().then(async () => {
 
   // 3. Main window
   createMainWindow()
+  disposeDisplayRecovery = attachAppDisplayRecovery(dataDir, () => mainWindow, reloadMainWindow)
 
   // Surface hard daemon failures after auto-restart budget is exhausted
   pythonDaemon.onFailure((info) => {
@@ -419,6 +439,8 @@ app.on('before-quit', (event) => {
 
  // 
   hotkeyManager.destroy()
+  disposeDisplayRecovery?.()
+  disposeDisplayRecovery = null
 
  // Close
   subtitleWindowManager.destroy()

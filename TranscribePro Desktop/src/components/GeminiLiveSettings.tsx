@@ -4,26 +4,7 @@ import { useTranslation } from '../i18n'
 import type { AppSettings } from '../types'
 import { useFeedback } from './AppFeedback'
 import { SettingsSection } from './SettingsSection'
-
-interface GeminiVoiceOption {
-  value: string
-  labelKey: string
-  fallback: string
-}
-
-const FEMALE_VOICES: GeminiVoiceOption[] = [
-  { value: 'Kore', labelKey: 'settings.gemini_live.voice_kore', fallback: 'Kore — Female · Firm' },
-  { value: 'Aoede', labelKey: 'settings.gemini_live.voice_aoede', fallback: 'Aoede — Female · Breezy' },
-  { value: 'Zephyr', labelKey: 'settings.gemini_live.voice_zephyr', fallback: 'Zephyr — Female · Bright' },
-  { value: 'Leda', labelKey: 'settings.gemini_live.voice_leda', fallback: 'Leda — Female · Youthful' },
-]
-
-const MALE_VOICES: GeminiVoiceOption[] = [
-  { value: 'Charon', labelKey: 'settings.gemini_live.voice_charon', fallback: 'Charon — Male · Informative' },
-  { value: 'Orus', labelKey: 'settings.gemini_live.voice_orus', fallback: 'Orus — Male · Firm' },
-  { value: 'Puck', labelKey: 'settings.gemini_live.voice_puck', fallback: 'Puck — Male · Upbeat' },
-  { value: 'Fenrir', labelKey: 'settings.gemini_live.voice_fenrir', fallback: 'Fenrir — Male · Expressive' },
-]
+import { GEMINI_LIVE_VOICE_GROUPS } from './geminiLiveVoices'
 
 interface GeminiLiveSettingsProps {
   settings: AppSettings
@@ -196,20 +177,15 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
               onChange={(e) => void onChange('gemini_live_voice', e.target.value)}
             >
               <option value="">{t('settings.gemini_live.voice_default', 'Model default')}</option>
-              <optgroup label={t('settings.gemini_live.voice_female_group', 'Female voices')}>
-                {FEMALE_VOICES.map((voiceOption) => (
-                  <option key={voiceOption.value} value={voiceOption.value}>
-                    {t(voiceOption.labelKey, voiceOption.fallback)}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label={t('settings.gemini_live.voice_male_group', 'Male voices')}>
-                {MALE_VOICES.map((voiceOption) => (
-                  <option key={voiceOption.value} value={voiceOption.value}>
-                    {t(voiceOption.labelKey, voiceOption.fallback)}
-                  </option>
-                ))}
-              </optgroup>
+              {GEMINI_LIVE_VOICE_GROUPS.map((voiceGroup) => (
+                <optgroup key={voiceGroup.id} label={t(voiceGroup.labelKey, voiceGroup.fallback)}>
+                  {voiceGroup.voices.map((voiceOption) => (
+                    <option key={voiceOption.value} value={voiceOption.value}>
+                      {t(voiceOption.labelKey, voiceOption.fallback)}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
             </select>
             <button type="button" className="s-btn" disabled={previewing} onClick={() => void runVoicePreview()}>
               {previewing

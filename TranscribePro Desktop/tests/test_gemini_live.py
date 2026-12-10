@@ -866,3 +866,35 @@ async def test_preview_gemini_live_voice_and_http_endpoint(monkeypatch):
     assert ok_resp.status_code == 200
     assert ok_resp.headers["content-type"].startswith("audio/wav")
     assert ok_resp.content == wav_bytes
+
+
+def test_gemini_live_voices_cover_all_30_official_voices(monkeypatch):
+    from config import GOOGLE_FRENCH_VOICES
+    from core import gemini_live_preview as preview_module
+    from core.gemini_live_protocol import GEMINI_LIVE_VOICES
+
+    expected_voices = set(GOOGLE_FRENCH_VOICES["male"]) | set(GOOGLE_FRENCH_VOICES["female"])
+    assert len(GEMINI_LIVE_VOICES) == 30
+    assert set(GEMINI_LIVE_VOICES) == expected_voices
+
+    monkeypatch.setattr(server, "DAEMON_TOKEN", "secret")
+    monkeypatch.setattr(settings, "gemini_live_provider_profile", "g1")
+    monkeypatch.setattr(
+        settings,
+        "provider_profiles",
+        [{"id": "g1", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "api_key": "AIza-ok"}],
+    )
+
+    async def fake_preview(api_key, voice_name="", language="zh"):
+        return f"wav:{voice_name}".encode("ascii")
+
+    monkeypatch.setattr(preview_module, "preview_gemini_live_voice", fake_preview)
+    http_client = TestClient(server.app, headers={"X-TranscribePro-Token": "secret"})
+
+    for voice_name in ("Gacrux", "Algenib"):
+        accepted_resp = http_client.post("/api/gemini-live/preview-voice", json={"voice_name": voice_name, "language": "zh"})
+        assert accepted_resp.status_code == 200
+        assert accepted_resp.content == f"wav:{voice_name}".encode("ascii")
+
+    rejected_resp = http_client.post("/api/gemini-live/preview-voice", json={"voice_name": "UnknownVoice", "language": "zh"})
+    assert rejected_resp.status_code == 422

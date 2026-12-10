@@ -460,9 +460,10 @@ const AppShell: React.FC = () => {
       const direction = result.direction as Direction
       const map = liveSubtitleMaps.current[direction]
       const previous = map.get(result.sentence_id)
+      if (!previous && !result.source_text && !result.text) return
       const entry: SubtitleEntry = {
         sentenceId: result.sentence_id,
-        sourceText: result.source_text || previous?.sourceText || '',
+        sourceText: result.source_text ?? previous?.sourceText ?? '',
         translatedText: result.text || previous?.translatedText || '',
         isFinal: result.is_final ?? true,
         speakerId: result.speaker_id ?? previous?.speakerId ?? 0,

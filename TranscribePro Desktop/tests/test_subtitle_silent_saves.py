@@ -11,6 +11,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SUBTITLE = REPO_ROOT / "src" / "components" / "SubtitlePanel.tsx"
+DISPLAY_SYNC = REPO_ROOT / "src" / "shared" / "subtitleDisplaySync.ts"
 
 
 def _read() -> str:
@@ -19,8 +20,7 @@ def _read() -> str:
 
 def test_update_subtitle_setting_handles_error():
     text = _read()
-    # The function should reference the toast helper in its catch path.
-    # Find updateSubtitleSetting definition and the next ~12 lines.
+    # updateSubtitleSetting delegates persistence to broadcastAndSaveSubtitleDisplay and surfaces errors via toast.
     match = re.search(
         r"const updateSubtitleSetting = \(.*?\) => \{(.*?)\n  \}",
         text,
@@ -28,11 +28,15 @@ def test_update_subtitle_setting_handles_error():
     )
     assert match, "updateSubtitleSetting function not found"
     body = match.group(1)
-    assert ".catch(" in body, "updateSubtitleSetting must chain a catch"
-    # The catch should NOT be a bare `() => {}` noop.
+    assert "broadcastAndSaveSubtitleDisplay" in body, "updateSubtitleSetting must use shared display sync helper"
+    assert "toast(" in body, "updateSubtitleSetting must pass an error callback surfacing toast()"
     assert ".catch(() => {})" not in body, (
         "updateSubtitleSetting still uses a silent .catch(() => {}) — "
         "failures to save font / color / mode are invisible to the user."
+    )
+    sync_text = DISPLAY_SYNC.read_text(encoding="utf-8")
+    assert "catch (" in sync_text and "onError?.(" in sync_text, (
+        "subtitleDisplaySync helper must catch persistence failures and notify onError."
     )
 
 

@@ -197,3 +197,67 @@ def test_update_checker_sync_wrapper_runs(monkeypatch, tmp_path):
     assert result["update_available"] is True
     assert result["version"] == "9.9.9"  # leading 'v' stripped by _normalize_tag
     assert result["url"] == "https://example.com/release"
+
+
+def test_legacy_groq_migration_runs_once_and_deletion_does_not_resurrect():
+    from config import Settings
+
+    cfg = Settings(groq_api_key="gsk_legacy_only", groq_api_keys=["gsk_backup"])
+    assert cfg.migrate_legacy_groq_to_profile() is True
+    assert cfg.legacy_groq_migrated is True
+    assert cfg.groq_api_key == ""
+    assert cfg.groq_api_keys == []
+    assert any("api.groq.com" in p["base_url"] for p in cfg.provider_profiles)
+
+    # Simulate deleting Groq later while an old .env still exposes GROQ_API_KEY.
+    cfg.provider_profiles = []
+    cfg.groq_api_key = "gsk_from_env"
+    assert cfg.migrate_legacy_groq_to_profile() is False
+    assert cfg.provider_profiles == []
+
+
+def test_deleting_groq_profile_via_api_retires_legacy_keys_permanently(monkeypatch):
+    from fastapi.testclient import TestClient
+    from config import Settings
+    from core import server
+
+    isolated_settings = Settings(
+        groq_api_key="gsk_legacy_secret",
+        groq_api_keys=["gsk_backup"],
+        provider_profiles=[
+            {
+                "id": "groq-1",
+                "name": "Groq",
+                "base_url": "https://api.groq.com/openai/v1",
+                "api_key": "gsk_legacy_secret",
+                "api_format": "chat_completions",
+                "models": [],
+            },
+            {
+                "id": "gemini-1",
+                "name": "Google Gemini",
+                "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                "api_key": "AIza-test",
+                "api_format": "chat_completions",
+                "models": [],
+            },
+        ],
+        text_provider_profile="gemini-1",
+        asr_provider_profile="gemini-1",
+    )
+    monkeypatch.setattr(server, "settings", isolated_settings)
+    monkeypatch.setattr(server, "save_settings", lambda: True)
+    monkeypatch.setattr(server, "DAEMON_TOKEN", "secret")
+
+    client = TestClient(server.app, headers={"X-TranscribePro-Token": "secret"})
+    resp = client.post(
+        "/api/settings",
+        json={"provider_profiles": [isolated_settings.provider_profiles[1]]},
+    )
+    assert resp.status_code == 200
+    assert isolated_settings.legacy_groq_migrated is True
+    assert isolated_settings.groq_api_key == ""
+    assert isolated_settings.groq_api_keys == []
+
+    server._resolve_text_provider()
+    assert [p["id"] for p in isolated_settings.provider_profiles] == ["gemini-1"]

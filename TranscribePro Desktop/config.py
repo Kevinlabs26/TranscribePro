@@ -36,7 +36,7 @@ for _dir in (CONFIG_DIR, LOGS_DIR, RECORDINGS_DIR, MODELS_DIR):
         _dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
-APP_VERSION = "1.0.57"
+APP_VERSION = "1.0.58"
 APP_NAME = "TranscribePro"
 # GitHub owner/repo for default update + support links (override with TRANSCRIBEPRO_GITHUB_REPO).
 GITHUB_REPO = (os.getenv("TRANSCRIBEPRO_GITHUB_REPO") or "Kevinlabs26/TranscribePro").strip().strip("/")
@@ -91,6 +91,7 @@ class Settings(BaseSettings):
     openai_base_url: str = Field(default="")
     openai_model: str = Field(default="")
     provider_profiles: list = Field(default_factory=list)
+    legacy_groq_migrated: bool = Field(default=False)
     provider_failover_enabled: bool = Field(default=False)
     provider_failover_profiles: list[str] = Field(default_factory=list)
     text_provider_profile: str = Field(default="")
@@ -232,24 +233,29 @@ class Settings(BaseSettings):
             if isinstance(p, dict)
         )
         changed = False
-        if keys and not has_groq_url:
-            profile = {
-                "id": str(uuid.uuid4()),
-                "name": "Groq",
-                "base_url": "https://api.groq.com/openai/v1",
-                "api_key": keys[0],
-                "api_format": "chat_completions",
-                # llama-3.3-70b-versatile was retired by Groq; keep defaults in
-                # sync with models the endpoint actually serves.
-                "text_model": "openai/gpt-oss-120b",
-                "asr_model": "whisper-large-v3-turbo" if self.asr_engine != "groq_standard" else "whisper-large-v3",
-                "tts_model": "",
-            }
-            profiles = [profile] + profiles
-            self.provider_profiles = profiles
-            self.text_provider_profile = profile["id"]
-            self.asr_provider_profile = profile["id"]
-            self.tts_provider_profile = profile["id"] if not self.tts_provider_profile else self.tts_provider_profile
+        if not self.legacy_groq_migrated and keys:
+            if not has_groq_url:
+                profile = {
+                    "id": str(uuid.uuid4()),
+                    "name": "Groq",
+                    "base_url": "https://api.groq.com/openai/v1",
+                    "api_key": keys[0],
+                    "api_format": "chat_completions",
+                    # llama-3.3-70b-versatile was retired by Groq; keep defaults in
+                    # sync with models the endpoint actually serves.
+                    "text_model": "openai/gpt-oss-120b",
+                    "asr_model": "whisper-large-v3-turbo" if self.asr_engine != "groq_standard" else "whisper-large-v3",
+                    "tts_model": "",
+                }
+                profiles = [profile] + profiles
+                self.provider_profiles = profiles
+                self.text_provider_profile = profile["id"]
+                self.asr_provider_profile = profile["id"]
+                self.tts_provider_profile = profile["id"] if not self.tts_provider_profile else self.tts_provider_profile
+            # Retire legacy standalone Groq secrets once so deleting the profile later is permanent.
+            self.legacy_groq_migrated = True
+            self.groq_api_key = ""
+            self.groq_api_keys = []
             changed = True
         # Always prefer profile-based routing after migration / for new installs.
         if self.api_provider == "groq" and (profiles or keys):
@@ -427,12 +433,19 @@ class Settings(BaseSettings):
     last_receive_target_lang: str = Field(default="zh")
     receive_tts_enabled: bool = Field(default=False)
     receive_tts_output_device: str = Field(default="system")
-    receive_tts_volume: int = Field(default=100, ge=0, le=100)
+    receive_tts_volume: int = Field(default=70, ge=0, le=100)
     last_send_source_lang: str = Field(default="zh")
     last_send_target_lang: str = Field(default="fr")
     last_send_output_device: str = Field(default="default")
     last_send_input_device: str = Field(default="mic:default")
     last_send_transcribe_only: bool = Field(default=False)
+    send_monitor_mode: str = Field(default="off")
+
+    @field_validator("send_monitor_mode", mode="before")
+    @classmethod
+    def _normalize_send_monitor_mode(cls, value):
+        normalized = str(value or "").strip().lower()
+        return normalized if normalized in ("off", "chime", "monitor") else "off"
     remember_language: bool = Field(default=True)
     audio_monitoring_device: Optional[str] = Field(default=None)
     subtitle_floating_font_size: int = Field(default=18)

@@ -276,6 +276,20 @@ def set_s(d: dict):
             if not merged["api_key"] and merged["id"] in previous:
                 merged["api_key"] = previous[merged["id"]].get("api_key", "")
             profiles.append(merged)
+        had_groq_profile = any(
+            isinstance(profile, dict) and "api.groq.com" in str(profile.get("base_url", "")).lower()
+            for profile in (values.get("provider_profiles") or [])
+        )
+        has_groq_profile = any("api.groq.com" in str(profile.get("base_url", "")).lower() for profile in profiles)
+        if (
+            not has_groq_profile
+            and not merge_groq_keys
+            and not replace_groq_keys
+            and (had_groq_profile or values.get("groq_api_key") or values.get("groq_api_keys"))
+        ):
+            values["legacy_groq_migrated"] = True
+            values["groq_api_key"] = ""
+            values["groq_api_keys"] = []
         d = {**d, "provider_profiles": profiles}
     values.update({k: v for k, v in d.items() if k in fields})
     try:
@@ -813,7 +827,7 @@ def get_dev():
         for d in MicrophoneCapture.list_devices():
             if d.name not in seen:
                 seen.add(d.name)
-                r["microphones"].append({"id": d.id, "name": d.name})
+                r["microphones"].append({"id": d.id, "name": d.name, "is_loopback": d.is_loopback})
     except Exception:
         pass
     try:

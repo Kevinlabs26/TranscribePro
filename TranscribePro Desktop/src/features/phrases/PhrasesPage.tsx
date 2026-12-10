@@ -6,11 +6,13 @@ import { useTranslation } from '../../i18n'
 import { APP_DISPLAY_NAME } from '../../shared/product'
 import { applyTheme, type AppThemePreference } from '../../shared/theme'
 import { CategorySidebar } from './CategorySidebar'
+import { PhraseBatchBar } from './PhraseBatchBar'
 import { PhraseCard } from './PhraseCard'
 import { PhraseEditorModal } from './PhraseEditorModal'
 import { PhraseToolbar } from './PhraseToolbar'
 import { phrasesApi } from './api'
 import { computeReorderedIds, extractStepGroups, filterPhrases, groupPhrasesByStep } from './helpers'
+import { usePhraseBatch } from './usePhraseBatch'
 import { usePhrases } from './usePhrases'
 import type { PhraseDragState, PhraseDraft, PhraseItem } from './types'
 import './phrases.css'
@@ -66,6 +68,13 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
   const grouped = useMemo(() => groupPhrasesByStep(visiblePhrases), [visiblePhrases])
   const stepSuggestions = useMemo(() => extractStepGroups(store.phrases), [store.phrases])
   const favoriteCount = useMemo(() => store.phrases.filter((p) => p.favorite).length, [store.phrases])
+  const batch = usePhraseBatch({
+    allPhrases: store.phrases,
+    visiblePhrases,
+    onDeleteBatch: store.batchDeletePhrases,
+    onMoveBatch: store.batchMovePhrases,
+    onSetFavoriteBatch: store.batchSetFavorite,
+  })
 
   const handlePlay = async (id: number, mode: 'send' | 'preview', forceRefresh?: boolean) => {
     try {
@@ -168,6 +177,10 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
           onExport={(fmt) => { void handleExport(fmt) }}
           isPlaying={store.playingId !== null}
           onStopPlayback={() => { void store.stopPlayback() }}
+          batchMode={batch.batchMode}
+          selectedCount={batch.selectedIds.size}
+          hasPhrases={store.phrases.length > 0}
+          onToggleBatchMode={batch.toggleBatchMode}
         />
         <div className="ph-layout">
           <CategorySidebar
@@ -187,6 +200,18 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
             onReorderCategory={handleCategoryReorder}
           />
           <main className="ph-content">
+            <PhraseBatchBar
+              visible={batch.batchVisible}
+              selectedCount={batch.selectedIds.size}
+              allVisibleSelected={batch.allVisibleSelected}
+              busy={batch.batchBusy}
+              categories={store.categories}
+              onToggleSelectAll={batch.toggleSelectAll}
+              onBatchMove={(categoryId) => { void batch.runBatchMove(categoryId) }}
+              onBatchFavorite={(favorite) => { void batch.runBatchFavorite(favorite) }}
+              onBatchDelete={() => { void batch.runBatchDelete() }}
+              onExitBatch={batch.exitBatchMode}
+            />
             {!store.loading && grouped.length === 0 ? (
               <div className="ph-empty">
                 <p>{t('phrases.empty', 'No phrases yet. Add pre-written scripts or import CSV/JSON.')}</p>
@@ -204,11 +229,14 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
                         key={item.id}
                         item={item}
                         playingMode={store.playingId === item.id ? store.playingMode : null}
+                        selected={batch.selectedIds.has(item.id)}
+                        selectionMode={batch.batchVisible}
                         dragActive={dragState?.kind === 'phrase' && dragState.id === item.id}
                         dropPosition={cardDropTarget?.id === item.id ? cardDropTarget.pos : null}
                         onPlay={(id, mode, forceRefresh) => { void handlePlay(id, mode, forceRefresh) }}
                         onStop={() => { void store.stopPlayback() }}
                         onToggleFavorite={(target) => { void store.toggleFavorite(target) }}
+                        onToggleSelect={batch.toggleSelectPhrase}
                         onEdit={openEditDraft}
                         onDelete={(id) => { void store.removePhrase(id) }}
                         onDragStartCard={(id, e) => {

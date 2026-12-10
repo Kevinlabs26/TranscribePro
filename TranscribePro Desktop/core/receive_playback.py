@@ -10,7 +10,7 @@ def is_virtual_cable_output_name(name: str, mac_audio: bool) -> bool:
     normalized = str(name or "").casefold()
     if mac_audio:
         return normalized.startswith("blackhole ")
-    return normalized.startswith(("cable input (", "cable in 16ch (")) and "vb-audio virtual c" in normalized
+    return normalized.startswith(("cable input (", "cable in 16ch (")) and "vb-audio virtual" in normalized
 
 
 def list_receive_output_devices(sd_mod, mac_audio: bool, device_cls):
@@ -30,9 +30,8 @@ def resolve_receive_output_device(sd_mod, device_id, mac_audio: bool):
 
     device = None if device_id in (None, "", "default", "system") else int(device_id)
     info = sd_mod.query_devices(device, "output")
-    name = str(info.get("name", "")).casefold()
-    if mac_audio and name.startswith("blackhole "):
-        raise AudioDeviceError("Select your headphones or speakers for listening playback, not BlackHole.")
+    if is_virtual_cable_output_name(info.get("name", ""), mac_audio):
+        raise AudioDeviceError("Select headphones or speakers for listening playback.")
     return device, info
 
 
@@ -44,6 +43,7 @@ def play_output_stream_buffer(
     extra,
     aborted_event,
     notify_started=None,
+    on_chunk_written=None,
 ) -> bool:
     """Play an in-memory buffer on an isolated OutputStream so SEND sd.play cannot collide."""
     arr = np.asarray(samples, dtype=np.float32)
@@ -64,7 +64,10 @@ def play_output_stream_buffer(
         for offset in range(0, len(frame_block), chunk_frames):
             if aborted_event.is_set():
                 return False
-            stream.write(frame_block[offset:offset + chunk_frames])
+            chunk = frame_block[offset:offset + chunk_frames]
+            if on_chunk_written is not None:
+                on_chunk_written(chunk, sample_rate)
+            stream.write(chunk)
             if notify_started:
                 notify_started()
                 notify_started = None

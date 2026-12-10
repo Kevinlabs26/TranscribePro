@@ -8,6 +8,16 @@ import numpy as np
 from config import settings
 from core.audio_capture import MAC_AUDIO, MAC_RECEIVE_DEVICE, AudioPlayback, ProcessAudioCapture, SystemAudioCapture, MicrophoneCapture
 from core.asr_streaming import PartialThrottle, create_streaming_asr
+from core.zh_normalize import has_kana_in_chinese_source
+from core.echo_guard import (
+    RecentReceiveSpeechGuard,
+    create_receive_capture,
+    create_send_capture,
+    record_receive_heard_text,
+    record_receive_playback_text,
+    should_duck_pipeline_capture,
+    start_capture_with_fallback,
+)
 from core.vad import VADProcessor
 from core.asr_engine import asr_manager
 from core.mt_engine import mt_manager
@@ -158,27 +168,27 @@ class AudioTranslationPipeline:
             self._start_speech_worker()
             return
         
-        if self.direction == PipelineDirection.RECEIVE and MAC_AUDIO and not (self.device_id or "").startswith("mic:"):
-            self.capture = MicrophoneCapture(device_id=MAC_RECEIVE_DEVICE, sample_rate=16000, channels=2)
-        elif self.direction == PipelineDirection.RECEIVE and self.process_id:
-            self.capture = ProcessAudioCapture(self.process_id, sample_rate=16000)
-        elif self.direction == PipelineDirection.RECEIVE and (self.device_id or "").startswith("mic:"):
-            self.capture = MicrophoneCapture(
-                device_id=self.device_id.removeprefix("mic:") or None,
-                sample_rate=16000
-            )
-        elif self.direction == PipelineDirection.RECEIVE:
-            self.capture = SystemAudioCapture(
-                device_name=self.device_id or settings.audio_monitoring_device,
-                sample_rate=16000
+        if self.direction == PipelineDirection.RECEIVE:
+            self.capture = create_receive_capture(
+                self.device_id,
+                self.process_id,
+                16000,
+                mic_cls=MicrophoneCapture,
+                process_cls=ProcessAudioCapture,
+                system_cls=SystemAudioCapture,
+                mac_audio=MAC_AUDIO,
+                mac_receive_device=MAC_RECEIVE_DEVICE,
+                default_monitor_device=settings.audio_monitoring_device,
+                real_process_cls=ProcessAudioCapture,
+                real_system_cls=SystemAudioCapture,
+                receive_tts_enabled=bool(self.playback),
             )
         else:
-            self.capture = MicrophoneCapture(
-                device_id=(self.device_id or "").removeprefix("mic:") or None,
-                sample_rate=16000
+            self.capture = create_send_capture(
+                self.device_id, 16000, mic_cls=MicrophoneCapture, process_cls=ProcessAudioCapture, mac_audio=MAC_AUDIO,
             )
 
-        if self.playback and self.direction == PipelineDirection.SEND:
+        if self.playback and getattr(self.capture, "filter_system_playback", False):
             self.playback.check_microphone_route(self.capture)
             
         self.vad = VADProcessor(
@@ -193,8 +203,7 @@ class AudioTranslationPipeline:
             on_warning=self._on_vad_warning,
         )
         
-        use_echo_guard = self.direction == PipelineDirection.SEND and self.playback is not None
-        self.capture.add_callback(self._feed_vad if use_echo_guard else self.vad.process_audio)
+        self.capture.add_callback(self._feed_vad)
         self.capture.add_callback(self._report_volume)
 
         # Live partial captions: second tap on the SAME stream. Purely
@@ -233,7 +242,13 @@ class AudioTranslationPipeline:
                 except Exception as exc:
                     logger.warning(f"Speaker neural warm-up skipped: {exc}")
 
-        self.capture.start()
+        self.capture = start_capture_with_fallback(
+            self.capture,
+            lambda: SystemAudioCapture(
+                device_name=self.device_id or settings.audio_monitoring_device,
+                sample_rate=16000,
+            ),
+        )
         if self.playback:
             self._start_speech_worker()
 
@@ -379,17 +394,14 @@ class AudioTranslationPipeline:
         })
         logger.info(f"Pipeline {self.direction.value} stopped.")
 
-    def _should_duck_send_mic(self) -> bool:
-        from core.phrases import phrase_player
-
-        return self.direction == PipelineDirection.SEND and (
-            (self.playback is not None and self.playback.blocks_microphone())
-            or phrase_player.is_playing_to_call()
+    def _should_duck_capture(self) -> bool:
+        return should_duck_pipeline_capture(
+            self.direction.value, self.capture, self.playback, manager=translation_manager
         )
 
     def _feed_vad(self, data):
         # Feed silence during playback so previously captured speech can finish its normal pause.
-        self.vad.process_audio(np.zeros_like(data) if self._should_duck_send_mic() else data)
+        self.vad.process_audio(np.zeros_like(data) if self._should_duck_capture() else data)
 
     def _on_speech_segment(self, segment):
         segment.ready_at = time.monotonic()
@@ -462,11 +474,13 @@ class AudioTranslationPipeline:
         s = self._streaming
         if s is None or not s.available or self._stopping:
             return
-        if self._should_duck_send_mic():
+        if self._should_duck_capture():
             return
         try:
             text = s.feed(data)
         except Exception:
+            return
+        if self.direction == PipelineDirection.RECEIVE and has_kana_in_chinese_source(text or "", self.source_lang):
             return
         if not self._partial_throttle.allow(text):
             return
@@ -605,9 +619,13 @@ class AudioTranslationPipeline:
                 if self.playback and not self._is_playback_muted():
                     if hasattr(self.playback, "reset_abort"):
                         self.playback.reset_abort()
+                    if self.direction == PipelineDirection.RECEIVE:
+                        record_receive_playback_text(translated_text, self.playback, translation_manager)
                     self._speech_status("synthesizing", sentence_id=sentence_id)
                     self.playback.on_started = on_started
                     if await tts_manager.speak(translated_text, self.target_lang, settings.tts_engine, self.playback):
+                        if self.direction == PipelineDirection.RECEIVE:
+                            record_receive_playback_text(translated_text, self.playback, translation_manager)
                         stats_manager.record_tts()
                         status = "played"
                         self._virtual_cable_unavailable = False
@@ -642,12 +660,23 @@ class AudioTranslationPipeline:
                 asr_ended = time.monotonic()
                 if not source_text or not source_text.strip():
                     return
+                if self.direction == PipelineDirection.RECEIVE and has_kana_in_chinese_source(source_text, self.source_lang):
+                    return
                 try:
                     from core.zh_normalize import normalize_chinese_text
                     source_text = normalize_chinese_text(source_text, self.source_lang or detected_lang)
                 except Exception:
                     pass
                 logger.info(f"ASR output: {len(source_text)} characters")
+                if self.direction == PipelineDirection.RECEIVE:
+                    record_receive_heard_text(source_text, translation_manager, capture=self.capture, source_lang=self.source_lang)
+                if (
+                    self.direction == PipelineDirection.SEND
+                    and getattr(self.capture, "filter_system_playback", self.capture is None)
+                    and translation_manager.echo_guard.is_likely_echo(source_text)
+                ):
+                    logger.info("Suppressed SEND ASR echo matching recent RECEIVE playback ({} chars)", len(source_text))
+                    return
                 start_ms = self._timeline_offset_ms + round(segment.start_time * 1000)
                 end_ms = self._timeline_offset_ms + round(segment.end_time * 1000)
                 spk_id, diarization_failed = self._resolve_speaker_id(segment)
@@ -786,6 +815,7 @@ class TranslationManager:
     def __init__(self):
         self.receive_pipeline = None
         self.send_pipeline = None
+        self.echo_guard = RecentReceiveSpeechGuard()
         self._send_lock = asyncio.Lock()
         self._receive_sentence_ids = count(time.time_ns() // 1_000_000)
         self._send_sentence_ids = count(time.time_ns() // 1_000_000)
@@ -800,6 +830,13 @@ class TranslationManager:
 
     def emit(self, event_type, data):
         self._event_sink(event_type, data)
+
+    def is_receive_playback_blocking_mic(self) -> bool:
+        """Return True while RECEIVE translation speech is playing or within its acoustic echo tail."""
+        recv = self.receive_pipeline
+        playback = getattr(recv, "playback", None)
+        blocks_fn = getattr(playback, "blocks_microphone", None)
+        return bool(callable(blocks_fn) and blocks_fn())
 
     async def start_receive(self, source_lang="en", target_lang="zh", device_id=None, process_id=None, resume_session_id=None, receive_tts_enabled=None, output_device=None, **kw):
         await self.stop_receive()

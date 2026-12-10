@@ -13,6 +13,13 @@ from functools import lru_cache
 from typing import Optional
 
 _CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+_JAPANESE_KANA_RE = re.compile(r"[\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fd-\u30ff\uff66-\uff9d]")
+
+
+def has_kana_in_chinese_source(text: str, language: str) -> bool:
+    """Detect Japanese kana in a transcript explicitly configured as Chinese."""
+    base = (language or "").lower().replace("_", "-").split("-")[0]
+    return base in ("zh", "cmn", "yue") and bool(_JAPANESE_KANA_RE.search(text))
 
 # High-frequency Traditional → Simplified fallback when zhconv is not installed.
 _FALLBACK_T2S = str.maketrans({

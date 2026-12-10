@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { computeReorderedIds, extractStepGroups, filterPhrases, groupPhrasesByStep } from './helpers'
+import {
+  computeReorderedIds,
+  extractStepGroups,
+  filterPhrases,
+  groupPhrasesByStep,
+  prunePhraseSelection,
+  togglePhraseSelection,
+  toggleSelectAllPhrases,
+} from './helpers'
 import type { PhraseItem } from './types'
 
 const SAMPLE: PhraseItem[] = [
@@ -33,5 +41,20 @@ describe('phrase helpers', () => {
     expect(computeReorderedIds([10, 20, 30], 10, 30, true)).toEqual([20, 30, 10])
     expect(computeReorderedIds([10, 20, 30], 10, 20, false)).toBeNull()
     expect(computeReorderedIds([10, 20, 30], 99, 20, true)).toBeNull()
+  })
+
+  it('toggles individual and visible multi-select checkboxes and prunes removed IDs', () => {
+    const first = togglePhraseSelection(new Set([99]), 1)
+    expect([...first].sort()).toEqual([1, 99])
+    expect([...togglePhraseSelection(first, 1)]).toEqual([99])
+
+    const partial = new Set([1, 99])
+    const allVisibleSelected = toggleSelectAllPhrases(partial, [1, 2])
+    expect([...allVisibleSelected].sort()).toEqual([1, 2, 99])
+
+    const noneVisibleSelected = toggleSelectAllPhrases(allVisibleSelected, [1, 2])
+    expect([...noneVisibleSelected]).toEqual([99])
+
+    expect([...prunePhraseSelection(new Set([1, 2, 99]), [1, 2])]).toEqual([1, 2])
   })
 })

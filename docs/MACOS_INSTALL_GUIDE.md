@@ -1,6 +1,6 @@
 # TranscribePro macOS 版安装与测试指南
 
-本指南适用于 **TranscribePro v1.0.57 (Apple Silicon)**，对应安装包为 `TranscribePro-1.0.57-mac-arm64.dmg`。
+本指南适用于 **TranscribePro v1.0.58 (Apple Silicon)**，对应安装包为 `TranscribePro-1.0.58-mac-arm64.dmg`。
 
 ## 1. 系统要求
 
@@ -13,7 +13,7 @@
 > [!IMPORTANT]
 > 当前 DMG 使用临时签名（Ad-hoc signing），尚未进行 Apple Developer ID 签名与公证。从 GitHub 下载后直接双击启动，会被 macOS Gatekeeper 拦截并提示“无法验证开发者”或“应用已损坏”。请按以下步骤操作：
 
-1. 双击打开 `TranscribePro-1.0.57-mac-arm64.dmg`。
+1. 双击打开 `TranscribePro-1.0.58-mac-arm64.dmg`。
 2. 将 `TranscribePro.app` 拖入 `/Applications`（应用程序）文件夹。
 3. 打开“终端（Terminal）”，执行以下命令移除下载隔离属性：
    ```bash
@@ -33,7 +33,7 @@
 > [!WARNING]
 > **切勿将 `BlackHole 2ch` 加入“多输出设备”**，也不要将其作为系统默认输出，否则会导致对方听到的语音回流形成死循环回声。
 
-## 4. 真机自测检查清单（发布到 v1.0.57 前建议确认）
+## 4. 真机自测检查清单（发布到 v1.0.58 前建议确认）
 
 1. **引擎与配置**：启动后本地 Python 引擎正常连接；在“设置 → API”中保存密钥或配置后重启仍可正常保留。
 2. **Listen 接收字幕**：打开 Listen 并播放语音或对方说话，确认字幕与翻译能够实时跟随。
