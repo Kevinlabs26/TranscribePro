@@ -164,14 +164,24 @@ function setupIPC(): void {
     trayManager.updateStatus(isReceiving, isSending)
   })
 
- // 
-  ipcMain.on('window-minimize', (event) => { if (isTrustedWindowSender(event)) mainWindow?.minimize() })
+  // Route standard window chrome controls to whichever trusted window sent the event.
+  ipcMain.on('window-minimize', (event) => {
+    if (!isTrustedWindowSender(event)) return
+    const targetWin = BrowserWindow.fromWebContents(event.sender) ?? mainWindow
+    if (targetWin && !targetWin.isDestroyed()) targetWin.minimize()
+  })
   ipcMain.on('window-maximize', (event) => {
     if (!isTrustedWindowSender(event)) return
-    if (mainWindow?.isMaximized()) mainWindow.unmaximize()
-    else mainWindow?.maximize()
+    const targetWin = BrowserWindow.fromWebContents(event.sender) ?? mainWindow
+    if (!targetWin || targetWin.isDestroyed()) return
+    if (targetWin.isMaximized()) targetWin.unmaximize()
+    else targetWin.maximize()
   })
-  ipcMain.on('window-close', (event) => { if (isTrustedWindowSender(event)) mainWindow?.close() })
+  ipcMain.on('window-close', (event) => {
+    if (!isTrustedWindowSender(event)) return
+    const targetWin = BrowserWindow.fromWebContents(event.sender) ?? mainWindow
+    if (targetWin && !targetWin.isDestroyed()) targetWin.close()
+  })
 
  // 
   ipcMain.on('subtitle-update', (event, direction, data) => {

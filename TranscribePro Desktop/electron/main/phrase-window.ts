@@ -19,6 +19,13 @@ const DEFAULT_HEIGHT = 640
 const MIN_WIDTH = 380
 const MIN_HEIGHT = 420
 
+function resolveWindowIcon(): string {
+  const icon = process.platform === 'darwin' ? 'icon-256.png' : 'icon.ico'
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'build', icon)
+    : path.resolve(app.getAppPath(), 'build', icon)
+}
+
 function stateFile(): string {
   return path.join(app.getPath('userData'), 'phrase-window-state.json')
 }
@@ -85,14 +92,16 @@ export class PhraseWindowManager {
     const saved = loadState()
     this._alwaysOnTop = Boolean(saved.alwaysOnTop)
     const geometry = pickInitialGeometry(saved)
-    this.win = new BrowserWindow({
+    const win = new BrowserWindow({
       ...geometry,
       minWidth: MIN_WIDTH,
       minHeight: MIN_HEIGHT,
-      frame: true,
+      show: false,
+      frame: false,
       alwaysOnTop: this._alwaysOnTop,
       backgroundColor: '#0b1120',
       title: 'TranscribePro · Phrasebook',
+      icon: resolveWindowIcon(),
       webPreferences: {
         preload: path.join(__dirname, '../preload/index.js'),
         contextIsolation: true,
@@ -100,20 +109,32 @@ export class PhraseWindowManager {
         sandbox: true,
       },
     })
-    this.win.setMenuBarVisibility(false)
-    protectWindowNavigation(this.win)
+    this.win = win
+    win.setMenuBarVisibility(false)
+    protectWindowNavigation(win)
+    this.loadAndBindEvents(win)
+  }
+
+  private loadAndBindEvents(win: BrowserWindow): void {
     const devServerUrl = !app.isPackaged && process.env.VITE_DEV_SERVER_URL?.replace(/\/$/, '')
     const loadPromise = devServerUrl
-      ? this.win.loadURL(`${devServerUrl}/#/phrases-popout`)
-      : this.win.loadFile(path.join(__dirname, '../../../dist/index.html'), { hash: '/phrases-popout' })
+      ? win.loadURL(`${devServerUrl}/#/phrases-popout`)
+      : win.loadFile(path.join(__dirname, '../../../dist/index.html'), { hash: '/phrases-popout' })
     loadPromise.catch((err) => logger.error(`Phrase window load rejected: ${err}`))
-    this.win.on('close', () => {
+    win.once('ready-to-show', () => win.show())
+    win.webContents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && (input.control || input.meta) && input.key.toLowerCase() === 'r') {
+        event.preventDefault()
+        win.webContents.reload()
+      }
+    })
+    win.on('close', () => {
       if (this._saveTimer) clearTimeout(this._saveTimer)
       this.persistState()
     })
-    this.win.on('closed', () => { this.win = null })
-    this.win.on('move', () => this.scheduleSave())
-    this.win.on('resize', () => this.scheduleSave())
+    win.on('closed', () => { this.win = null })
+    win.on('move', () => this.scheduleSave())
+    win.on('resize', () => this.scheduleSave())
   }
 
   toggle(): void {

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import { useFeedback } from '../../components/AppFeedback'
+import { CloseIcon, LogoIcon, MaximizeIcon, MinusIcon } from '../../components/Icons'
 import { useTranslation } from '../../i18n'
+import { APP_DISPLAY_NAME } from '../../shared/product'
 import { applyTheme, type AppThemePreference } from '../../shared/theme'
 import { CategorySidebar } from './CategorySidebar'
 import { PhraseCard } from './PhraseCard'
@@ -12,6 +14,26 @@ import { extractStepGroups, filterPhrases, groupPhrasesByStep } from './helpers'
 import { usePhrases } from './usePhrases'
 import type { PhraseDraft, PhraseItem } from './types'
 import './phrases.css'
+
+/** Custom dark window chrome matching the main window for frameless popout mode. */
+const PopoutTitleBar: React.FC = () => {
+  const { t } = useTranslation()
+  return (
+    <div className="title-bar">
+      <div className="tb-left">
+        <LogoIcon size={16} />
+        <span className="tb-name">{APP_DISPLAY_NAME}</span>
+        <span className="ph-popout-sub">· {t('sidebar.phrases', 'Phrases')}</span>
+      </div>
+      <div className="tb-spacer" />
+      <div className="tb-right">
+        <button type="button" className="tb-win-btn" aria-label={t('window.minimize', 'Minimize')} title={t('window.minimize', 'Minimize')} onClick={() => { window.electronAPI?.minimize?.() }}><MinusIcon size={10} /></button>
+        <button type="button" className="tb-win-btn" aria-label={t('window.maximize', 'Maximize or restore')} title={t('window.maximize', 'Maximize or restore')} onClick={() => { window.electronAPI?.maximize?.() }}><MaximizeIcon size={10} /></button>
+        <button type="button" className="tb-win-btn tb-close" aria-label={t('window.close', 'Close window')} title={t('window.close', 'Close window')} onClick={() => { if (window.electronAPI?.close) window.electronAPI.close(); else window.close() }}><CloseIcon size={10} /></button>
+      </div>
+    </div>
+  )
+}
 
 export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) => {
   const { t, setLocale } = useTranslation()
@@ -96,65 +118,68 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
 
   return (
     <div className={`ph-page${popout ? ' ph-page--popout' : ''}`}>
-      <PhraseToolbar
-        popout={popout}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={() => {
-          const next = !alwaysOnTop
-          setAlwaysOnTop(next)
-          window.electronAPI?.setPhraseWindowAlwaysOnTop?.(next)
-        }}
-        search={store.searchQuery}
-        onSearchChange={store.setSearchQuery}
-        targetLang={store.targetLangFilter}
-        onTargetLangChange={store.setTargetLangFilter}
-        onAdd={openNewDraft}
-        onImportFile={(file) => { void handleImportFile(file) }}
-        onExport={(fmt) => { void handleExport(fmt) }}
-        isPlaying={store.playingId !== null}
-        onStopPlayback={() => { void store.stopPlayback() }}
-      />
-      <div className="ph-layout">
-        <CategorySidebar
-          categories={store.categories}
-          totalCount={store.phrases.length}
-          favoriteCount={favoriteCount}
-          selected={store.selectedCategory}
-          onSelect={store.setSelectedCategory}
-          onAdd={async (name) => { await store.addCategory(name) }}
-          onRename={store.renameCategory}
-          onDelete={store.removeCategory}
+      {popout && <PopoutTitleBar />}
+      <div className="ph-body">
+        <PhraseToolbar
+          popout={popout}
+          alwaysOnTop={alwaysOnTop}
+          onToggleAlwaysOnTop={() => {
+            const next = !alwaysOnTop
+            setAlwaysOnTop(next)
+            window.electronAPI?.setPhraseWindowAlwaysOnTop?.(next)
+          }}
+          search={store.searchQuery}
+          onSearchChange={store.setSearchQuery}
+          targetLang={store.targetLangFilter}
+          onTargetLangChange={store.setTargetLangFilter}
+          onAdd={openNewDraft}
+          onImportFile={(file) => { void handleImportFile(file) }}
+          onExport={(fmt) => { void handleExport(fmt) }}
+          isPlaying={store.playingId !== null}
+          onStopPlayback={() => { void store.stopPlayback() }}
         />
-        <main className="ph-content">
-          {!store.loading && grouped.length === 0 ? (
-            <div className="ph-empty">
-              <p>{t('phrases.empty', 'No phrases yet. Add pre-written scripts or import CSV/JSON.')}</p>
-              <button type="button" className="ph-btn ph-btn--primary" onClick={openNewDraft}>
-                + {t('phrases.add_phrase', 'Add phrase')}
-              </button>
-            </div>
-          ) : (
-            grouped.map((group) => (
-              <section key={group.step || '_default'} className="ph-step-section">
-                {group.step && <h4 className="ph-step-title">{group.step}</h4>}
-                <div className="ph-card-list">
-                  {group.items.map((item) => (
-                    <PhraseCard
-                      key={item.id}
-                      item={item}
-                      playingMode={store.playingId === item.id ? store.playingMode : null}
-                      onPlay={(id, mode) => { void handlePlay(id, mode) }}
-                      onStop={() => { void store.stopPlayback() }}
-                      onToggleFavorite={(target) => { void store.toggleFavorite(target) }}
-                      onEdit={openEditDraft}
-                      onDelete={(id) => { void store.removePhrase(id) }}
-                    />
-                  ))}
-                </div>
-              </section>
-            ))
-          )}
-        </main>
+        <div className="ph-layout">
+          <CategorySidebar
+            categories={store.categories}
+            totalCount={store.phrases.length}
+            favoriteCount={favoriteCount}
+            selected={store.selectedCategory}
+            onSelect={store.setSelectedCategory}
+            onAdd={async (name) => { await store.addCategory(name) }}
+            onRename={store.renameCategory}
+            onDelete={store.removeCategory}
+          />
+          <main className="ph-content">
+            {!store.loading && grouped.length === 0 ? (
+              <div className="ph-empty">
+                <p>{t('phrases.empty', 'No phrases yet. Add pre-written scripts or import CSV/JSON.')}</p>
+                <button type="button" className="ph-btn ph-btn--primary" onClick={openNewDraft}>
+                  + {t('phrases.add_phrase', 'Add phrase')}
+                </button>
+              </div>
+            ) : (
+              grouped.map((group) => (
+                <section key={group.step || '_default'} className="ph-step-section">
+                  {group.step && <h4 className="ph-step-title">{group.step}</h4>}
+                  <div className="ph-card-list">
+                    {group.items.map((item) => (
+                      <PhraseCard
+                        key={item.id}
+                        item={item}
+                        playingMode={store.playingId === item.id ? store.playingMode : null}
+                        onPlay={(id, mode) => { void handlePlay(id, mode) }}
+                        onStop={() => { void store.stopPlayback() }}
+                        onToggleFavorite={(target) => { void store.toggleFavorite(target) }}
+                        onEdit={openEditDraft}
+                        onDelete={(id) => { void store.removePhrase(id) }}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))
+            )}
+          </main>
+        </div>
       </div>
       <PhraseEditorModal
         open={editorDraft !== null}
