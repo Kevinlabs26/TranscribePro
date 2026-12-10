@@ -10,6 +10,8 @@ from loguru import logger
 
 from config import DATA_DIR, settings
 from core.audio_capture import AudioPlayback
+from core.gemini_live_protocol import resolve_gemini_api_key
+from core.phrases.gemini_live_adapter import synthesize_phrase_via_gemini_live
 from core.tts_engine import tts_manager
 
 _MAX_CACHE_FILES = 500
@@ -24,6 +26,8 @@ def _cache_dir() -> Path:
 def _resolve_engine_and_voice(target_lang: str) -> tuple[str, str]:
     if settings.offline_mode:
         return "local", "sapi"
+    if settings.live_speech_mode == "gemini_live":
+        return "gemini_live", (settings.gemini_live_voice or "default")
     engine = settings.tts_engine
     lang_prefix = (target_lang or "").lower().replace("_", "-").split("-")[0]
     if engine == "google" and lang_prefix != "fr":
@@ -60,6 +64,20 @@ class PhrasePlayer:
         for stale in files[: max(0, len(files) - _MAX_CACHE_FILES)]:
             stale.unlink(missing_ok=True)
 
+    def store_cached_audio(self, engine: str, voice: str, target_lang: str, text: str, audio: bytes) -> None:
+        if not audio or not str(text or "").strip():
+            return
+        cache_file = self._cache_path(engine, voice, target_lang, text)
+        try:
+            cache_dir = cache_file.parent
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp = cache_file.with_suffix(".tmp")
+            tmp.write_bytes(audio)
+            tmp.replace(cache_file)
+            self._prune_cache(cache_dir)
+        except OSError as exc:
+            logger.debug("Phrase cache write skipped: {}", exc)
+
     async def _synthesize_cached(self, text: str, target_lang: str) -> tuple[bytes, bool]:
         engine, voice = _resolve_engine_and_voice(target_lang)
         cache_file = self._cache_path(engine, voice, target_lang, text)
@@ -70,16 +88,16 @@ class PhrasePlayer:
                     return cached, True
             except OSError:
                 pass
-        audio, _mime = await tts_manager.synthesize(text, language=target_lang, engine=engine)
-        try:
-            cache_dir = cache_file.parent
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            tmp = cache_file.with_suffix(".tmp")
-            tmp.write_bytes(audio)
-            tmp.replace(cache_file)
-            self._prune_cache(cache_dir)
-        except OSError as exc:
-            logger.debug("Phrase cache write skipped: {}", exc)
+        if engine == "gemini_live":
+            api_key = resolve_gemini_api_key(settings)
+            if not api_key:
+                raise ValueError("Gemini API key is required for Gemini Live.")
+            audio = await synthesize_phrase_via_gemini_live(
+                api_key, text, target_lang, voice_name=settings.gemini_live_voice
+            )
+        else:
+            audio, _mime = await tts_manager.synthesize(text, language=target_lang, engine=engine)
+        self.store_cached_audio(engine, voice, target_lang, text, audio)
         return audio, False
 
     @staticmethod

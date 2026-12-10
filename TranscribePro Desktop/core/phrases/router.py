@@ -6,8 +6,11 @@ from typing import Optional
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, Response
 
+from config import settings
 from core.diagnostics import redact_text
 from core.errors import AudioDeviceError, VirtualCableUnavailable
+from core.gemini_live_protocol import resolve_gemini_api_key
+from core.phrases.gemini_live_adapter import translate_phrase_via_gemini_live
 from core.phrases.io_codec import (
     export_phrases_csv,
     export_phrases_json,
@@ -114,16 +117,33 @@ async def translate_phrase(d: dict):
     from core.zh_normalize import normalize_chinese_text
 
     source_text = str((d or {}).get("source_text") or "").strip()
-    source_lang = str((d or {}).get("source_lang") or "zh").strip() or "zh"
+    source_lang = str((d or {}).get("source_lang") or "auto").strip() or "auto"
     target_lang = str((d or {}).get("target_lang") or "fr").strip() or "fr"
     if not source_text:
         return JSONResponse({"error": "source_text is required."}, status_code=422)
     try:
-        translated, _provider = await mt_manager.translate(source_text, source_lang, target_lang)
+        if not settings.offline_mode and settings.live_speech_mode == "gemini_live":
+            api_key = resolve_gemini_api_key(settings)
+            if not api_key:
+                return JSONResponse({"error": "Gemini API key is required for Gemini Live."}, status_code=422)
+            translated, wav_bytes = await translate_phrase_via_gemini_live(
+                api_key, source_text, source_lang, target_lang, voice_name=settings.gemini_live_voice
+            )
+            translated = normalize_chinese_text(translated, target_lang).strip()
+            if not translated:
+                return JSONResponse({"error": "Translation returned empty text."}, status_code=502)
+            if wav_bytes:
+                phrase_player.store_cached_audio(
+                    "gemini_live", settings.gemini_live_voice or "default", target_lang, translated, wav_bytes
+                )
+            return {"translated_text": translated, "provider": "gemini_live"}
+
+        mt_source = "zh" if source_lang == "auto" else source_lang
+        translated, provider = await mt_manager.translate(source_text, mt_source, target_lang)
         translated = normalize_chinese_text(translated, target_lang).strip()
         if not translated:
             return JSONResponse({"error": "Translation returned empty text."}, status_code=502)
-        return {"translated_text": translated}
+        return {"translated_text": translated, "provider": provider}
     except Exception as exc:
         return JSONResponse({"error": redact_text(str(exc))}, status_code=503)
 

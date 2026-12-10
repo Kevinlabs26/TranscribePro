@@ -62,7 +62,8 @@ class OpenAILLMEngine(MTEngine):
         try:
             response = await provider_post(endpoint, timeout=timeout, headers=headers, json=payload)
         except Exception as exc:
-            raise RuntimeError(f"OpenAI-compatible request failed: {exc}") from exc
+            detail = str(exc).strip() or type(exc).__name__
+            raise RuntimeError(f"OpenAI-compatible request failed: {detail}") from exc
 
         if response.status_code != 200:
             from core.errors import format_http_error

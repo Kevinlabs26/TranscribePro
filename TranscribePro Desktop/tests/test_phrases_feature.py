@@ -1,9 +1,11 @@
+import base64
 import json
 from fastapi.testclient import TestClient
 import pytest
 
 from config import settings
 from core import phrases as phrases_pkg, server
+from core.phrases.gemini_live_adapter import synthesize_phrase_via_gemini_live, translate_phrase_via_gemini_live
 from core.phrases.io_codec import export_phrases_csv, export_phrases_json, import_phrases_into_store, parse_phrases_import
 from core.phrases.player import PhrasePlayer
 from core.phrases.store import PhraseStore
@@ -72,6 +74,7 @@ def test_phrase_codec_csv_json_roundtrip(tmp_path):
 async def test_phrase_player_caches_audio_and_ducks_mic_only_for_send(monkeypatch, tmp_path):
     monkeypatch.setenv("TRANSCRIBEPRO_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(settings, "offline_mode", False)
+    monkeypatch.setattr(settings, "live_speech_mode", "pipeline")
     monkeypatch.setattr(settings, "tts_engine", "edge")
 
     synth_calls = []
@@ -150,3 +153,127 @@ def test_phrases_http_router_end_to_end(monkeypatch, tmp_path):
         assert del_resp.status_code == 200 and client.get("/api/phrases").json()["phrases"] == []
     finally:
         phrases_pkg.phrase_store.close_all()
+
+
+@pytest.mark.asyncio
+async def test_gemini_live_phrase_translate_and_verbatim_tts_adapter():
+    sent_frames = []
+    pcm_b64 = base64.b64encode(b"\x01\x00" * 480).decode("ascii")
+    responses = [
+        json.dumps({"setupComplete": {}}),
+        json.dumps({"serverContent": {"outputTranscription": {"text": "Bonjour, comment"}}}),
+        json.dumps({
+            "serverContent": {
+                "outputTranscription": {"text": " ça va ?"},
+                "modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": pcm_b64}}]},
+                "turnComplete": True,
+            }
+        }),
+    ]
+
+    class FakeSocket:
+        def __init__(self, frames):
+            self._frames = iter(frames)
+
+        async def send(self, raw):
+            sent_frames.append(json.loads(raw))
+
+        async def close(self):
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            try:
+                return next(self._frames)
+            except StopIteration as exc:
+                raise StopAsyncIteration from exc
+
+    async def fake_connect(_api_key):
+        return FakeSocket(responses)
+
+    text, wav_bytes = await translate_phrase_via_gemini_live(
+        "AIza-test", "你好，最近怎么样", "auto", "fr", voice_name="Kore", connect_fn=fake_connect
+    )
+    assert text == "Bonjour, comment ça va ?"
+    assert wav_bytes[:4] == b"RIFF"
+    assert sent_frames[0]["setup"]["model"] == "models/gemini-4-live"
+    assert sent_frames[1]["clientContent"]["turns"][0]["parts"][0]["text"] == "你好，最近怎么样"
+
+    sent_frames.clear()
+    tts_wav = await synthesize_phrase_via_gemini_live(
+        "AIza-test", "Bonjour", "fr", voice_name="Kore", connect_fn=fake_connect
+    )
+    assert tts_wav[:4] == b"RIFF"
+    assert "Verbatim speech narrator" in sent_frames[0]["setup"]["systemInstruction"]["parts"][0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_phrase_translate_router_and_player_use_gemini_live_mode(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSCRIBEPRO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "offline_mode", False)
+    monkeypatch.setattr(settings, "live_speech_mode", "gemini_live")
+    monkeypatch.setattr(settings, "gemini_live_voice", "Charon")
+    monkeypatch.setattr(settings, "gemini_live_provider_profile", "g1")
+    monkeypatch.setattr(settings, "provider_profiles", [
+        {"id": "g1", "name": "Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "api_key": "AIza-test"},
+    ])
+    monkeypatch.setattr(server, "DAEMON_TOKEN", "secret")
+
+    from core.phrases import player as player_mod, router as router_mod
+
+    async def forbid_mt(*_args, **_kwargs):
+        raise AssertionError("OpenAI MT engine should not be called in gemini_live mode")
+
+    async def fake_live_translate(api_key, source_text, source_lang, target_lang, *, voice_name="", connect_fn=None):
+        assert api_key == "AIza-test" and voice_name == "Charon"
+        return "Bonjour, comment allez-vous ?", b"RIFF_WARM_WAV"
+
+    async def fake_live_tts(api_key, text, target_lang, *, voice_name="", connect_fn=None):
+        assert api_key == "AIza-test" and voice_name == "Charon"
+        return b"RIFF_SYNTH_WAV"
+
+    class FakePlayback:
+        def __init__(self, device_id=None, *, role="send"):
+            self.device_id = device_id
+            self.role = role
+
+        def check_device(self):
+            pass
+
+        def abort(self):
+            pass
+
+        async def play_async(self, _audio):
+            return True
+
+    from core import mt_engine
+
+    monkeypatch.setattr(mt_engine.mt_manager, "translate", forbid_mt)
+    monkeypatch.setattr(router_mod, "translate_phrase_via_gemini_live", fake_live_translate)
+    monkeypatch.setattr(player_mod, "synthesize_phrase_via_gemini_live", fake_live_tts)
+    monkeypatch.setattr(player_mod, "AudioPlayback", FakePlayback)
+
+    local_player = PhrasePlayer()
+    monkeypatch.setattr(router_mod, "phrase_player", local_player)
+
+    client = TestClient(server.app, headers={"X-TranscribePro-Token": "secret"})
+    resp = client.post("/api/phrases/translate", json={"source_text": "你好最近怎么样", "target_lang": "fr"})
+    assert resp.status_code == 200
+    assert resp.json() == {"translated_text": "Bonjour, comment allez-vous ?", "provider": "gemini_live"}
+
+    # Warmed cache is immediately reused without re-synthesizing.
+    play_warm = await local_player.play_phrase(
+        {"source_text": "你好最近怎么样", "target_text": "Bonjour, comment allez-vous ?", "target_lang": "fr"},
+        mode="preview",
+    )
+    assert play_warm["cached"] is True
+
+    # Cache miss falls back to Gemini Live 4 verbatim synthesis with the selected voice.
+    play_miss = await local_player.play_phrase(
+        {"source_text": "再见", "target_text": "Au revoir", "target_lang": "fr"},
+        mode="preview",
+    )
+    assert play_miss["cached"] is False
+
