@@ -10,6 +10,7 @@ from loguru import logger
 
 from config import DATA_DIR, settings
 from core.audio_capture import AudioPlayback
+from core.diagnostics import redact_text
 from core.gemini_live_protocol import resolve_gemini_api_key
 from core.phrases.gemini_live_adapter import synthesize_phrase_via_gemini_live
 from core.tts_engine import tts_manager
@@ -48,6 +49,7 @@ class PhrasePlayer:
         self._lock = asyncio.Lock()
         self._active_playback: Optional[AudioPlayback] = None
         self._playing_to_call = False
+        self._stop_requested = False
         self._call_seq = 900_000_000
 
     def is_playing_to_call(self) -> bool:
@@ -114,11 +116,72 @@ class PhrasePlayer:
             "input_kind": "typed",
         })
 
+    @staticmethod
+    def _emit_send_speech_status(sentence_id: int, status: str, message: Optional[str] = None) -> None:
+        from core.pipeline import translation_manager
+
+        translation_manager.emit("speech_output", {
+            "direction": "send",
+            "status": status,
+            "pending": 1 if status == "playing" else 0,
+            "failed": 1 if status == "failed" else 0,
+            "virtual_cable_unavailable": False,
+            "message": message,
+            "sentence_id": sentence_id,
+        })
+
     async def stop(self) -> None:
+        self._stop_requested = True
         playback = self._active_playback
         if playback is not None:
             playback.abort()
         self._playing_to_call = False
+
+    async def _play_to_call(
+        self,
+        phrase: dict,
+        audio: bytes,
+        output_device: Optional[str],
+        interrupt: bool,
+    ) -> None:
+        from core.pipeline import translation_manager
+
+        send_pipe = translation_manager.send_pipeline
+        if interrupt and send_pipe is not None:
+            if hasattr(send_pipe, "interrupt_speech"):
+                await send_pipe.interrupt_speech()
+            else:
+                await send_pipe.cancel_speech()
+        dev = output_device or settings.last_send_output_device or "default"
+        playback = AudioPlayback(dev, isolated_stream=True)
+        playback.check_device()
+        self._active_playback = playback
+        self._stop_requested = False
+        self._call_seq += 1
+        seq_id = self._call_seq
+        self._emit_send_subtitle({**phrase, "_seq_id": seq_id})
+        playback.on_started = lambda sid=seq_id: self._emit_send_speech_status(sid, "playing")
+        self._playing_to_call = True
+        status, err_msg = "muted", None
+        try:
+            played_ok = await playback.play_async(audio)
+            aborted = getattr(playback, "_aborted", None)
+            if self._stop_requested or (aborted is not None and aborted.is_set()):
+                status = "cancelled"
+            elif played_ok:
+                status = "played"
+        except asyncio.CancelledError:
+            status = "cancelled"
+            raise
+        except Exception as exc:
+            status, err_msg = "failed", redact_text(str(exc))
+            raise
+        finally:
+            playback.on_started = None
+            self._playing_to_call = False
+            if self._active_playback is playback:
+                self._active_playback = None
+            self._emit_send_speech_status(seq_id, status, err_msg)
 
     async def play_phrase(
         self,
@@ -150,27 +213,7 @@ class PhrasePlayer:
                         self._active_playback = None
                 return {"status": "ok", "cached": cached, "mode": mode}
 
-            from core.pipeline import translation_manager
-
-            send_pipe = translation_manager.send_pipeline
-            if interrupt and send_pipe is not None:
-                if hasattr(send_pipe, "interrupt_speech"):
-                    await send_pipe.interrupt_speech()
-                else:
-                    await send_pipe.cancel_speech()
-            dev = output_device or settings.last_send_output_device or "default"
-            playback = AudioPlayback(dev, isolated_stream=True)
-            playback.check_device()
-            self._active_playback = playback
-            self._call_seq += 1
-            self._emit_send_subtitle({**phrase, "_seq_id": self._call_seq})
-            self._playing_to_call = True
-            try:
-                await playback.play_async(audio)
-            finally:
-                self._playing_to_call = False
-                if self._active_playback is playback:
-                    self._active_playback = None
+            await self._play_to_call(phrase, audio, output_device, interrupt)
             return {"status": "ok", "cached": cached, "mode": mode}
 
 

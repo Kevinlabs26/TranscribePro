@@ -122,6 +122,12 @@ async def test_phrase_player_caches_audio_and_ducks_mic_only_for_send(monkeypatc
     assert played[-1][0] == "send" and played[-1][3] is True
     assert player.is_playing_to_call() is False
     assert any(ev == "translation" and data["direction"] == "send" and data["text"] == "Bonjour" for ev, data in emitted)
+    sent_tr = next(data for ev, data in emitted if ev == "translation" and data["direction"] == "send")
+    assert any(
+        ev == "speech_output" and data["direction"] == "send"
+        and data["status"] == "played" and data["sentence_id"] == sent_tr["sentence_id"]
+        for ev, data in emitted
+    )
 
 
 def test_phrases_http_router_end_to_end(monkeypatch, tmp_path):
