@@ -80,10 +80,11 @@ class GeminiLivePlaybackRelay:
         if self.playback:
             self.playback.abort()
 
-    async def cancel_all(self, *, announce: bool = False) -> None:
-        """Cancel all active playback tasks and optionally emit a cancelled speech event."""
-        self.speech_cancelled = True
-        self._muted_turns.clear()
+    async def cancel_all(self, *, announce: bool = False, lock_future: bool = True) -> None:
+        """Cancel active playback tasks; keep future turns enabled when lock_future is False."""
+        if lock_future:
+            self.speech_cancelled = True
+            self._muted_turns.clear()
         self.interrupt()
         pending_tasks = list(self._playback_tasks)
         self._playback_tasks.clear()
@@ -92,6 +93,8 @@ class GeminiLivePlaybackRelay:
         for task in pending_tasks:
             with suppress(asyncio.CancelledError):
                 await task
+        if not lock_future and self.playback and hasattr(self.playback, "reset_abort"):
+            self.playback.reset_abort()
         if announce:
             self.emit_status("cancelled")
 

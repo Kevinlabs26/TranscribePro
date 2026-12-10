@@ -32,9 +32,10 @@ async def test_phrase_translate_router_and_player_use_gemini_live_mode(monkeypat
         return b"RIFF_SYNTH_WAV"
 
     class FakePlayback:
-        def __init__(self, device_id=None, *, role="send"):
+        def __init__(self, device_id=None, *, role="send", isolated_stream=False):
             self.device_id = device_id
             self.role = role
+            self.isolated_stream = isolated_stream
 
         def check_device(self):
             pass
@@ -110,3 +111,84 @@ def test_phrases_drag_drop_move_and_reorder_endpoints(monkeypatch, tmp_path):
         assert counts == {c1: 1, c2: 1}
     finally:
         phrases_pkg.phrase_store.close_all()
+
+
+@pytest.mark.asyncio
+async def test_interrupt_speech_does_not_lock_future_turns(monkeypatch):
+    from core.gemini_live_pipeline import GeminiLivePipeline
+    from core.pipeline import PipelineDirection
+
+    played_turns = []
+
+    class FakeRelayPlayback:
+        def __init__(self):
+            self.aborted = False
+            self.on_started = None
+
+        def is_muted(self):
+            return False
+
+        def abort(self):
+            self.aborted = True
+
+        def reset_abort(self):
+            self.aborted = False
+
+        async def play_pcm_async(self, frames, _rate):
+            async for chunk in frames:
+                played_turns.append(chunk)
+            return True
+
+    pipe = GeminiLivePipeline(PipelineDirection.SEND)
+    pipe.playback = FakeRelayPlayback()
+    from core.gemini_live_playback import GeminiLivePlaybackRelay
+    pipe._relay = GeminiLivePlaybackRelay(pipe.playback, direction="send")
+
+    await pipe.interrupt_speech()
+    assert pipe._relay.speech_cancelled is False
+    pipe._relay.enqueue_audio(b"\x10\x00" * 160, "turn-after", 1)
+    pipe._relay.finish_turn("turn-after")
+    await pipe.cancel_speech()
+    assert pipe._relay.speech_cancelled is True
+
+
+@pytest.mark.asyncio
+async def test_phrase_force_refresh_and_verbatim_boundary(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSCRIBEPRO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "offline_mode", False)
+    monkeypatch.setattr(settings, "live_speech_mode", "gemini_live")
+    monkeypatch.setattr(settings, "gemini_live_voice", "Aoede")
+    monkeypatch.setattr(settings, "gemini_live_provider_profile", "g1")
+    monkeypatch.setattr(settings, "provider_profiles", [
+        {"id": "g1", "name": "Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "api_key": "AIza-test"},
+    ])
+    from core.phrases import player as player_mod
+
+    synth_calls = []
+
+    async def fake_synth(api_key, text, target_lang, *, voice_name="", connect_fn=None):
+        synth_calls.append(text)
+        return f"WAV_{len(synth_calls)}".encode("utf-8")
+
+    class FakePlayback:
+        def __init__(self, device_id=None, *, role="send", isolated_stream=False):
+            self.played = []
+            self.isolated_stream = isolated_stream
+
+        def check_device(self): pass
+        def abort(self): pass
+
+        async def play_async(self, audio):
+            self.played.append(audio)
+            return True
+
+    monkeypatch.setattr(player_mod, "synthesize_phrase_via_gemini_live", fake_synth)
+    monkeypatch.setattr(player_mod, "AudioPlayback", FakePlayback)
+
+    player = PhrasePlayer()
+    phrase = {"source_text": "你好吗", "target_text": "Comment allez-vous ?", "target_lang": "fr"}
+    assert (await player.play_phrase(phrase, mode="send"))["cached"] is False
+    assert (await player.play_phrase(phrase, mode="send"))["cached"] is True
+    refreshed = await player.play_phrase(phrase, mode="preview", force_refresh=True)
+    assert refreshed["cached"] is False and len(synth_calls) == 2
+

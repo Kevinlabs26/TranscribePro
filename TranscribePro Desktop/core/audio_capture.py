@@ -589,9 +589,10 @@ class MicrophoneCapture:
 class AudioPlayback:
     ECHO_TAIL_SECONDS = 0.3
 
-    def __init__(self, device_id=None, *, role="send"):
+    def __init__(self, device_id=None, *, role="send", isolated_stream=False):
         self.device_id = device_id
         self.role = role
+        self.isolated_stream = bool(isolated_stream)
         self._output_lock = threading.Lock()
         self._aborted = threading.Event()
         self._echo_until = 0.0
@@ -892,7 +893,7 @@ class AudioPlayback:
                         return play_mac_audio_buffer(
                             sd, samples, sample_rate, device, extra, self._aborted, notify_started
                         )
-                    if self.role in ("receive", "preview"):
+                    if self.role in ("receive", "preview") or self.isolated_stream:
                         from core.receive_playback import play_output_stream_buffer
 
                         return play_output_stream_buffer(

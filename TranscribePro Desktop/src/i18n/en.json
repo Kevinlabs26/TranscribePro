@@ -1269,5 +1269,6 @@
   "console.output_mute": "Mute voice output",
   "console.output_unmute": "Unmute voice output",
   "console.output_muted_short": "Muted",
+  "phrases.regenerate_audio": "Regenerate voice",
   "settings.model_type_live": "Realtime speech"
 }

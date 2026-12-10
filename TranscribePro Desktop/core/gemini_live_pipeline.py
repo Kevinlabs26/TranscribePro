@@ -249,29 +249,29 @@ class GeminiLivePipeline:
         )
 
     def _handle_translated_audio(self, pcm24k_bytes: bytes, turn_id: str):
-        if not self._relay or self._stopping:
-            return
+        if not self._relay or self._stopping: return
         self._relay.enqueue_audio(pcm24k_bytes, turn_id, self._ensure_sentence_id(turn_id))
 
     def _handle_interrupted(self):
-        if self._relay:
-            self._relay.interrupt()
+        if self._relay: self._relay.interrupt()
 
     def _handle_turn_closed(self, turn_id: str):
         self._turn_sentence_ids.pop(turn_id, None)
         self._turn_start_ms.pop(turn_id, None)
-        if self._relay:
-            self._relay.finish_turn(turn_id)
+        if self._relay: self._relay.finish_turn(turn_id)
 
     def _handle_live_error(self, code: str, message: str):
         emit_gemini_pipeline_error(self.direction.value, "api_key" if code == "auth" else "network", message)
 
     async def cancel_speech(self, *, announce=False):
         if self._relay:
-            await self._relay.cancel_all(announce=announce)
+            await self._relay.cancel_all(announce=announce, lock_future=True)
 
-    async def set_live_captions(self, _enabled: bool) -> None:
-        return
+    async def interrupt_speech(self):
+        if self._relay:
+            await self._relay.cancel_all(announce=False, lock_future=False)
+
+    async def set_live_captions(self, _enabled: bool) -> None: return
 
     async def stop(self):
         from core.pipeline import translation_manager

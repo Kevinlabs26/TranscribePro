@@ -1269,5 +1269,6 @@
   "console.output_mute": "음성 출력 음소거",
   "console.output_unmute": "음소거 해제",
   "console.output_muted_short": "음소거",
+  "phrases.regenerate_audio": "음성 다시 생성",
   "settings.model_type_live": "실시간 음성 번역"
 }

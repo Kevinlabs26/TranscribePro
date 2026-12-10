@@ -203,12 +203,10 @@ class GeminiLiveClient:
             self._emit_error(exc.code, str(exc))
 
     def _emit_status(self, status: str) -> None:
-        if self._on_status:
-            self._on_status(status)
+        if self._on_status: self._on_status(status)
 
     def _emit_error(self, code: str, message: str) -> None:
-        if self._on_error:
-            self._on_error(code, redact_text(message))
+        if self._on_error: self._on_error(code, redact_text(message))
 
     async def _flush_pending_audio(self) -> None:
         if not self.is_ready or not self._pending_audio:
@@ -248,7 +246,9 @@ class GeminiLiveClient:
         if not self.is_ready:
             return
         with suppress(Exception):
-            await self._socket.send(json.dumps(build_audio_stream_end_message()))
+            async with self._send_lock:
+                if self.is_ready:
+                    await self._socket.send(json.dumps(build_audio_stream_end_message()))
 
     async def send_text(self, text: str) -> None:
         """Send a typed utterance over Gemini Live to translate and speak immediately."""
@@ -261,8 +261,13 @@ class GeminiLiveClient:
         if not self.is_ready:
             raise GeminiLiveError("network", "Gemini Live session is not ready to send text.")
         try:
-            self._turns.queue_typed_input(clean_text)
-            await self._socket.send(json.dumps(build_text_input_message(clean_text)))
+            async with self._send_lock:
+                if not self.is_ready:
+                    raise GeminiLiveError("network", "Gemini Live session is not ready to send text.")
+                self._turns.queue_typed_input(clean_text)
+                await self._socket.send(json.dumps(build_text_input_message(clean_text)))
+        except GeminiLiveError:
+            raise
         except Exception as exc:
             raise GeminiLiveError("network", f"Failed to send text over Gemini Live: {exc}") from exc
 

@@ -1269,5 +1269,6 @@
   "console.output_mute": "Silenciar salida de voz",
   "console.output_unmute": "Reactivar salida de voz",
   "console.output_muted_short": "Silencio",
+  "phrases.regenerate_audio": "Regenerar voz",
   "settings.model_type_live": "Traducción de voz en tiempo real"
 }

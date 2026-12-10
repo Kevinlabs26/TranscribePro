@@ -1269,5 +1269,6 @@
   "console.output_mute": "静音语音输出",
   "console.output_unmute": "取消静音",
   "console.output_muted_short": "静音",
+  "phrases.regenerate_audio": "重新生成语音",
   "settings.model_type_live": "实时语音翻译"
 }

@@ -47,10 +47,15 @@ export const phrasesApi = {
       body: JSON.stringify({ source_text, source_lang, target_lang }),
     }),
 
-  playPhrase: (id: number, mode: PhrasePlayMode, output_device?: string) =>
+  playPhrase: (id: number, mode: PhrasePlayMode, output_device?: string, forceRefresh?: boolean) =>
     phraseRequest<{ status: string; cached: boolean; mode: PhrasePlayMode }>(`/api/phrases/${id}/play`, {
       method: 'POST',
-      body: JSON.stringify(output_device ? { mode, output_device, interrupt: true } : { mode, interrupt: true }),
+      body: JSON.stringify({
+        mode,
+        interrupt: true,
+        ...(output_device ? { output_device } : {}),
+        ...(forceRefresh ? { force_refresh: true } : {}),
+      }),
     }),
 
   stopPlayback: () =>

@@ -36,6 +36,7 @@ import {
   type SpeechStatus,
 } from './shared/speechStatusBuffer'
 import { isResumeDivider, type ResumableSession } from './shared/sessionResume'
+import { upsertBoundedSubtitle } from './shared/subtitleBuffer'
 import {
   BookIcon, ChatIcon, LogoIcon, RecordIcon, HistoryIcon, SettingsIcon,
   ChartIcon, MicIcon, MinusIcon, MaximizeIcon, CloseIcon, RefreshIcon,
@@ -329,7 +330,37 @@ const AppShell: React.FC = () => {
     send: null,
   })
   const resumeDividerSeq = useRef(0)
+  const subtitleFlushTimers = useRef<Record<Direction, number | null>>({ receive: null, send: null })
+  const scheduleSubtitleFlush = useCallback((direction: Direction, immediate: boolean) => {
+    const pending = subtitleFlushTimers.current[direction]
+    if (immediate) {
+      if (pending !== null) {
+        window.clearTimeout(pending)
+        subtitleFlushTimers.current[direction] = null
+      }
+      const next = Array.from(liveSubtitleMaps.current[direction].values())
+      setLiveSubtitles((prev) => ({ ...prev, [direction]: next }))
+      return
+    }
+    if (pending !== null) return
+    subtitleFlushTimers.current[direction] = window.setTimeout(() => {
+      subtitleFlushTimers.current[direction] = null
+      const next = Array.from(liveSubtitleMaps.current[direction].values())
+      setLiveSubtitles((prev) => ({ ...prev, [direction]: next }))
+    }, 50)
+  }, [])
+  useEffect(() => () => {
+    (['receive', 'send'] as const).forEach((dir) => {
+      const timer = subtitleFlushTimers.current[dir]
+      if (timer !== null) window.clearTimeout(timer)
+    })
+  }, [])
   const resetLiveSubtitles = useCallback((direction: Direction) => {
+    const pending = subtitleFlushTimers.current[direction]
+    if (pending !== null) {
+      window.clearTimeout(pending)
+      subtitleFlushTimers.current[direction] = null
+    }
     liveSubtitleMaps.current[direction].clear()
     pendingSpeechStatuses.current[direction].clear()
     window.electronAPI?.sendSubtitleUpdate(direction, null)
@@ -369,8 +400,7 @@ const AppShell: React.FC = () => {
       if (dir === 'send') setSpeechOutput(event.data)
       const map = liveSubtitleMaps.current[dir]
       if (applySpeechOutputStatus(map, pendingSpeechStatuses.current[dir], event.data)) {
-        const updated = Array.from(map.values())
-        setLiveSubtitles(prev => ({ ...prev, [dir]: updated }))
+        scheduleSubtitleFlush(dir, true)
       }
     }
     if (event.type === 'session_ended') {
@@ -409,7 +439,7 @@ const AppShell: React.FC = () => {
               sessionId: event.data.session_id,
               entryKind: 'resume_divider',
             })
-            setLiveSubtitles((prev) => ({ ...prev, [direction]: Array.from(map.values()) }))
+            scheduleSubtitleFlush(direction, true)
           }
         } else if (!previousStatus.text_only) {
           resetLiveSubtitles(direction)
@@ -451,15 +481,15 @@ const AppShell: React.FC = () => {
         sessionId: result.session_id,
         inputKind: result.input_kind ?? previous?.inputKind,
       }
-      map.set(result.sentence_id, entry)
-      setLiveSubtitles((prev) => ({ ...prev, [direction]: Array.from(liveSubtitleMaps.current[direction].values()) }))
+      upsertBoundedSubtitle(map, entry)
+      scheduleSubtitleFlush(direction, entry.isFinal)
       window.electronAPI?.sendSubtitleUpdate(direction, {
         sourceText: entry.sourceText,
         translatedText: entry.translatedText,
         isFinal: entry.isFinal,
       })
     }
-  }, [resetLiveSubtitles])
+  }, [resetLiveSubtitles, scheduleSubtitleFlush])
   const { connect, send: sendCommand } = useWebSocket({
     autoReconnect: true,
     onEvent: handleDaemonEvent,

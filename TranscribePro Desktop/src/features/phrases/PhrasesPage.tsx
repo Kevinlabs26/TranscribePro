@@ -65,9 +65,9 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
   const stepSuggestions = useMemo(() => extractStepGroups(store.phrases), [store.phrases])
   const favoriteCount = useMemo(() => store.phrases.filter((p) => p.favorite).length, [store.phrases])
 
-  const handlePlay = async (id: number, mode: 'send' | 'preview') => {
+  const handlePlay = async (id: number, mode: 'send' | 'preview', forceRefresh?: boolean) => {
     try {
-      await store.play(id, mode)
+      await store.play(id, mode, forceRefresh)
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), 'error')
     }
@@ -204,7 +204,7 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
                         playingMode={store.playingId === item.id ? store.playingMode : null}
                         dragActive={dragState?.kind === 'phrase' && dragState.id === item.id}
                         dropPosition={cardDropTarget?.id === item.id ? cardDropTarget.pos : null}
-                        onPlay={(id, mode) => { void handlePlay(id, mode) }}
+                        onPlay={(id, mode, forceRefresh) => { void handlePlay(id, mode, forceRefresh) }}
                         onStop={() => { void store.stopPlayback() }}
                         onToggleFavorite={(target) => { void store.toggleFavorite(target) }}
                         onEdit={openEditDraft}

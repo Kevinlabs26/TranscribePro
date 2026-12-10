@@ -572,6 +572,15 @@ class AudioTranslationPipeline:
             if announce or had_pending:
                 self._speech_status("cancelled")
 
+    async def interrupt_speech(self):
+        """Interrupt active speech playback while keeping the SEND pipeline ready for future speech."""
+        await self.cancel_speech(announce=False)
+        if not self._stopping and self.playback is not None:
+            self._speech_cancelled = False
+            self.playback.reset_abort()
+            if self._speech_worker is None:
+                self._start_speech_worker()
+
     async def _process_speech_queue(self):
         from core.diagnostics import redact_text
         from core.errors import VirtualCableUnavailable

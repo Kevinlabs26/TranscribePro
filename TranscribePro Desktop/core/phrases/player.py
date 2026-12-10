@@ -78,10 +78,10 @@ class PhrasePlayer:
         except OSError as exc:
             logger.debug("Phrase cache write skipped: {}", exc)
 
-    async def _synthesize_cached(self, text: str, target_lang: str) -> tuple[bytes, bool]:
+    async def _synthesize_cached(self, text: str, target_lang: str, *, force_refresh: bool = False) -> tuple[bytes, bool]:
         engine, voice = _resolve_engine_and_voice(target_lang)
         cache_file = self._cache_path(engine, voice, target_lang, text)
-        if cache_file.is_file():
+        if not force_refresh and cache_file.is_file():
             try:
                 cached = cache_file.read_bytes()
                 if cached:
@@ -127,6 +127,7 @@ class PhrasePlayer:
         mode: str = "send",
         output_device: Optional[str] = None,
         interrupt: bool = True,
+        force_refresh: bool = False,
     ) -> dict:
         text = (phrase.get("target_text") or "").strip() or (phrase.get("source_text") or "").strip()
         if not text:
@@ -136,7 +137,7 @@ class PhrasePlayer:
             self._active_playback.abort()
 
         async with self._lock:
-            audio, cached = await self._synthesize_cached(text, lang)
+            audio, cached = await self._synthesize_cached(text, lang, force_refresh=force_refresh)
             if mode == "preview":
                 dev = output_device or settings.receive_tts_output_device or "system"
                 playback = AudioPlayback(dev, role="preview")
@@ -151,10 +152,14 @@ class PhrasePlayer:
 
             from core.pipeline import translation_manager
 
-            if interrupt and translation_manager.send_pipeline is not None:
-                await translation_manager.send_pipeline.cancel_speech()
+            send_pipe = translation_manager.send_pipeline
+            if interrupt and send_pipe is not None:
+                if hasattr(send_pipe, "interrupt_speech"):
+                    await send_pipe.interrupt_speech()
+                else:
+                    await send_pipe.cancel_speech()
             dev = output_device or settings.last_send_output_device or "default"
-            playback = AudioPlayback(dev)
+            playback = AudioPlayback(dev, isolated_stream=True)
             playback.check_device()
             self._active_playback = playback
             self._call_seq += 1

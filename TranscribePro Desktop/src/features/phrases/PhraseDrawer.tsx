@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react'
+import React, { useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CloseIcon } from '../../components/Icons'
 import { useFeedback } from '../../components/AppFeedback'
@@ -19,6 +19,10 @@ export const PhraseDrawer: React.FC<PhraseDrawerProps> = ({ open, onClose }) => 
   const { toast } = useFeedback()
   const navigate = useNavigate()
   const store = usePhrases()
+
+  useEffect(() => {
+    if (open) void store.reload()
+  }, [open, store.reload])
 
   const visible = useMemo(
     () => filterPhrases(store.phrases, {

@@ -1,5 +1,5 @@
 import React from 'react'
-import { EditIcon, PlayIcon, SpeakerIcon, StarIcon, StopIcon, TrashIcon } from '../../components/Icons'
+import { EditIcon, PlayIcon, RefreshIcon, SpeakerIcon, StarIcon, StopIcon, TrashIcon } from '../../components/Icons'
 import { useTranslation } from '../../i18n'
 import type { PhraseItem, PhrasePlayMode } from './types'
 
@@ -9,7 +9,7 @@ interface PhraseCardProps {
   playingMode: PhrasePlayMode | null
   dragActive?: boolean
   dropPosition?: 'before' | 'after' | null
-  onPlay: (id: number, mode: PhrasePlayMode) => void
+  onPlay: (id: number, mode: PhrasePlayMode, forceRefresh?: boolean) => void
   onStop: () => void
   onToggleFavorite: (item: PhraseItem) => void
   onEdit?: (item: PhraseItem) => void
@@ -76,6 +76,14 @@ export const PhraseCard: React.FC<PhraseCardProps> = ({
         </button>
         {!compact && (
           <>
+            <button
+              type="button"
+              className="ph-icon-btn"
+              title={t('phrases.regenerate_audio', 'Regenerate voice')}
+              onClick={() => onPlay(item.id, 'preview', true)}
+            >
+              <RefreshIcon size={12} />
+            </button>
             <button
               type="button"
               className={`ph-icon-btn${item.favorite ? ' is-fav' : ''}`}

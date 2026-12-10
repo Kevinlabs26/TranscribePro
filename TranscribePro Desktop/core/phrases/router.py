@@ -1,6 +1,7 @@
 """FastAPI router exposing isolated Phrasebook endpoints under /api/phrases."""
 
 import re
+import time
 from typing import Optional
 
 from fastapi import APIRouter
@@ -23,6 +24,15 @@ from core.phrases.store import phrase_store
 router = APIRouter(prefix="/api/phrases", tags=["phrases"])
 
 
+def _notify_phrases_changed() -> None:
+    try:
+        from core.pipeline import translation_manager
+
+        translation_manager.emit("phrases_changed", {"ts": time.time()})
+    except Exception:
+        pass
+
+
 def _valid_output_device(device) -> bool:
     return isinstance(device, str) and bool(re.fullmatch(r"default|system|vb-cable|[0-9]{1,6}", device))
 
@@ -36,6 +46,7 @@ def list_categories():
 def create_category(d: dict):
     try:
         cat = phrase_store.create_category((d or {}).get("name", ""))
+        _notify_phrases_changed()
         return {"category": cat}
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
@@ -46,7 +57,9 @@ def reorder_categories(d: dict):
     ids = (d or {}).get("ids")
     if not isinstance(ids, list):
         return JSONResponse({"error": "ids list required."}, status_code=422)
-    return {"status": "ok", "updated": phrase_store.reorder_categories(ids)}
+    updated = phrase_store.reorder_categories(ids)
+    _notify_phrases_changed()
+    return {"status": "ok", "updated": updated}
 
 
 @router.put("/categories/{category_id}")
@@ -57,6 +70,7 @@ def rename_category(category_id: int, d: dict):
         return JSONResponse({"error": str(exc)}, status_code=422)
     if cat is None:
         return JSONResponse({"error": "Category not found."}, status_code=404)
+    _notify_phrases_changed()
     return {"category": cat}
 
 
@@ -64,6 +78,7 @@ def rename_category(category_id: int, d: dict):
 def delete_category(category_id: int):
     if not phrase_store.delete_category(category_id):
         return JSONResponse({"error": "Category not found."}, status_code=404)
+    _notify_phrases_changed()
     return {"status": "ok"}
 
 
@@ -87,6 +102,7 @@ def list_phrases(
 def create_phrase(d: dict):
     try:
         phrase = phrase_store.create_phrase(d or {})
+        _notify_phrases_changed()
         return {"phrase": phrase}
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
@@ -97,7 +113,9 @@ def reorder_phrases(d: dict):
     ids = (d or {}).get("ids")
     if not isinstance(ids, list):
         return JSONResponse({"error": "ids list required."}, status_code=422)
-    return {"status": "ok", "updated": phrase_store.reorder_phrases(ids)}
+    updated = phrase_store.reorder_phrases(ids)
+    _notify_phrases_changed()
+    return {"status": "ok", "updated": updated}
 
 
 @router.put("/{phrase_id}")
@@ -108,6 +126,7 @@ def update_phrase(phrase_id: int, d: dict):
         return JSONResponse({"error": str(exc)}, status_code=422)
     if phrase is None:
         return JSONResponse({"error": "Phrase not found."}, status_code=404)
+    _notify_phrases_changed()
     return {"phrase": phrase}
 
 
@@ -115,6 +134,7 @@ def update_phrase(phrase_id: int, d: dict):
 def delete_phrase(phrase_id: int):
     if not phrase_store.delete_phrase(phrase_id):
         return JSONResponse({"error": "Phrase not found."}, status_code=404)
+    _notify_phrases_changed()
     return {"status": "ok"}
 
 
@@ -124,6 +144,7 @@ def batch_delete_phrases(d: dict):
     if not isinstance(ids, list):
         return JSONResponse({"error": "ids list required."}, status_code=422)
     deleted = phrase_store.batch_delete_phrases(ids)
+    _notify_phrases_changed()
     return {"status": "ok", "deleted": deleted}
 
 
@@ -177,9 +198,10 @@ async def play_phrase(phrase_id: int, d: Optional[dict] = None):
     if output_device is not None and not _valid_output_device(output_device):
         return JSONResponse({"error": "Select an available playback device."}, status_code=422)
     interrupt = bool(body.get("interrupt", True))
+    force_refresh = bool(body.get("force_refresh", False))
     try:
         res = await phrase_player.play_phrase(
-            phrase, mode=mode, output_device=output_device, interrupt=interrupt
+            phrase, mode=mode, output_device=output_device, interrupt=interrupt, force_refresh=force_refresh
         )
         if mode == "send":
             phrase_store.increment_use_count(phrase_id)
@@ -220,6 +242,8 @@ def import_phrases(d: dict):
     mode = str((d or {}).get("mode") or "merge").strip().lower()
     try:
         items = parse_phrases_import(content, fmt=fmt)
-        return import_phrases_into_store(phrase_store, items, mode=mode)
+        res = import_phrases_into_store(phrase_store, items, mode=mode)
+        _notify_phrases_changed()
+        return res
     except Exception as exc:
         return JSONResponse({"error": redact_text(str(exc))}, status_code=422)

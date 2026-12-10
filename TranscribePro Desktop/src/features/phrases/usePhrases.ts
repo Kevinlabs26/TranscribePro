@@ -2,6 +2,17 @@ import { useCallback, useEffect, useState } from 'react'
 import { phrasesApi } from './api'
 import type { CategorySelection, PhraseCategory, PhraseDraft, PhraseItem, PhrasePlayMode } from './types'
 
+const PHRASE_SYNC_CHANNEL = 'transcribepro-phrases'
+
+function notifyPhraseSiblings(): void {
+  try {
+    if (typeof BroadcastChannel === 'undefined') return
+    const ch = new BroadcastChannel(PHRASE_SYNC_CHANNEL)
+    ch.postMessage('changed')
+    ch.close()
+  } catch { /* unsupported in non-browser tests */ }
+}
+
 export function usePhrases() {
   const [categories, setCategories] = useState<PhraseCategory[]>([])
   const [phrases, setPhrases] = useState<PhraseItem[]>([])
@@ -24,6 +35,28 @@ export function usePhrases() {
 
   useEffect(() => { void reload() }, [reload])
 
+  useEffect(() => {
+    const onWs = (event: Event) => {
+      const detail = (event as CustomEvent<{ type?: string }>).detail
+      if (detail?.type === 'phrases_changed') void reload()
+    }
+    const onFocus = () => { void reload() }
+    window.addEventListener('transcribepro-ws', onWs)
+    window.addEventListener('focus', onFocus)
+    let ch: BroadcastChannel | null = null
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        ch = new BroadcastChannel(PHRASE_SYNC_CHANNEL)
+        ch.onmessage = () => { void reload() }
+      }
+    } catch { ch = null }
+    return () => {
+      window.removeEventListener('transcribepro-ws', onWs)
+      window.removeEventListener('focus', onFocus)
+      ch?.close()
+    }
+  }, [reload])
+
   const stopPlayback = useCallback(async () => {
     setPlayingId(null)
     setPlayingMode(null)
@@ -38,11 +71,11 @@ export function usePhrases() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [playingId, stopPlayback])
 
-  const play = useCallback(async (id: number, mode: PhrasePlayMode) => {
+  const play = useCallback(async (id: number, mode: PhrasePlayMode, forceRefresh?: boolean) => {
     setPlayingId(id)
     setPlayingMode(mode)
     try {
-      await phrasesApi.playPhrase(id, mode)
+      await phrasesApi.playPhrase(id, mode, undefined, forceRefresh)
       if (mode === 'send') void reload()
     } finally {
       setPlayingId((cur) => (cur === id ? null : cur))
@@ -50,48 +83,53 @@ export function usePhrases() {
     }
   }, [reload])
 
+  const syncReload = useCallback(async () => {
+    notifyPhraseSiblings()
+    await reload()
+  }, [reload])
+
   const savePhrase = useCallback(async (draft: PhraseDraft) => {
     if (draft.id) await phrasesApi.updatePhrase(draft.id, draft)
     else await phrasesApi.createPhrase(draft)
-    await reload()
-  }, [reload])
+    await syncReload()
+  }, [syncReload])
 
   const removePhrase = useCallback(async (id: number) => {
     await phrasesApi.deletePhrase(id)
-    await reload()
-  }, [reload])
+    await syncReload()
+  }, [syncReload])
 
   const toggleFavorite = useCallback(async (item: PhraseItem) => {
     await phrasesApi.updatePhrase(item.id, { favorite: !item.favorite })
-    await reload()
-  }, [reload])
+    await syncReload()
+  }, [syncReload])
 
   const addCategory = useCallback(async (name: string) => {
     const res = await phrasesApi.createCategory(name)
-    await reload()
+    await syncReload()
     return res.category
-  }, [reload])
+  }, [syncReload])
 
   const renameCategory = useCallback(async (id: number, name: string) => {
     await phrasesApi.renameCategory(id, name)
-    await reload()
-  }, [reload])
+    await syncReload()
+  }, [syncReload])
 
   const removeCategory = useCallback(async (id: number) => {
     await phrasesApi.deleteCategory(id)
     setSelectedCategory((cur) => (cur === id ? 'all' : cur))
-    await reload()
-  }, [reload])
+    await syncReload()
+  }, [syncReload])
 
   const movePhraseToCategory = useCallback(async (phraseId: number, categoryId: number | null) => {
     await phrasesApi.updatePhrase(phraseId, { category_id: categoryId })
-    await reload()
-  }, [reload])
+    await syncReload()
+  }, [syncReload])
 
   const pinPhraseFavorite = useCallback(async (phraseId: number) => {
     await phrasesApi.updatePhrase(phraseId, { favorite: true })
-    await reload()
-  }, [reload])
+    await syncReload()
+  }, [syncReload])
 
   const reorderPhrases = useCallback(async (orderedIds: number[], movedStep?: { id: number; step_group: string }) => {
     const rank = new Map(orderedIds.map((id, idx) => [id, idx]))
@@ -105,15 +143,15 @@ export function usePhrases() {
       await phrasesApi.updatePhrase(movedStep.id, { step_group: movedStep.step_group })
     }
     await phrasesApi.reorderPhrases(orderedIds)
-    await reload()
-  }, [reload])
+    await syncReload()
+  }, [syncReload])
 
   const reorderCategories = useCallback(async (orderedIds: number[]) => {
     const rank = new Map(orderedIds.map((id, idx) => [id, idx]))
     setCategories((cur) => [...cur].sort((a, b) => (rank.get(a.id) ?? 999999) - (rank.get(b.id) ?? 999999)))
     await phrasesApi.reorderCategories(orderedIds)
-    await reload()
-  }, [reload])
+    await syncReload()
+  }, [syncReload])
 
   return {
     categories, phrases, loading, playingId, playingMode,

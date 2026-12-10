@@ -82,9 +82,10 @@ async def test_phrase_player_caches_audio_and_ducks_mic_only_for_send(monkeypatc
     emitted = []
 
     class FakePlayback:
-        def __init__(self, device_id=None, *, role="send"):
+        def __init__(self, device_id=None, *, role="send", isolated_stream=False):
             self.device_id = device_id
             self.role = role
+            self.isolated_stream = isolated_stream
 
         def check_device(self):
             pass
@@ -207,4 +208,5 @@ async def test_gemini_live_phrase_translate_and_verbatim_tts_adapter():
     )
     assert tts_wav[:4] == b"RIFF"
     assert "Verbatim speech narrator" in sent_frames[0]["setup"]["systemInstruction"]["parts"][0]["text"]
+    assert "READ ALOUD VERBATIM ONLY" in sent_frames[1]["clientContent"]["turns"][0]["parts"][0]["text"]
 
