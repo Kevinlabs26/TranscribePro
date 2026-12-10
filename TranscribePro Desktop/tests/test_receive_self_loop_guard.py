@@ -371,15 +371,21 @@ def test_receive_mic_and_wrong_language_do_not_suppress_send_speech():
         pipeline_root.translation_manager.echo_guard.clear()
 
 
-def test_list_devices_succeeds_from_fastapi_worker_thread_and_filters_loopback_helper(monkeypatch):
+@pytest.mark.parametrize("speaker_names", [[], ["Test Speaker"]])
+def test_list_devices_succeeds_from_fastapi_worker_thread_and_filters_loopback_helper(monkeypatch, speaker_names):
     assert "applicationloopback.exe" in ac.SystemAudioCapture._NOISE_PROCESS_NAMES
+    monkeypatch.setattr(ac, "MAC_AUDIO", False)
+    monkeypatch.setattr(ac.sc, "all_speakers", lambda: [
+        SimpleNamespace(name=name) for name in speaker_names
+    ])
     monkeypatch.setattr(server, "DAEMON_TOKEN", "secret")
     client = TestClient(server.app, headers={"X-TranscribePro-Token": "secret"})
     resp = client.get("/api/devices")
     assert resp.status_code == 200
     payload = resp.json()
-    if os.name == "nt":
-        assert len(payload["system_loopback"]) > 0
+    assert payload["system_loopback"] == [
+        {"id": f"system:{name}", "name": name} for name in speaker_names
+    ]
 
 
 def test_cjk_send_drops_untranslated_foreign_bleed_without_blocking_chinese_or_typed(monkeypatch):
