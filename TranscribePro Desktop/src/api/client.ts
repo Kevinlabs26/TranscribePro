@@ -182,6 +182,7 @@ export const api = {
       system_loopback: { id: string; name: string; is_input: boolean; is_loopback: boolean }[]
       microphones: { id: string; name: string; is_input: boolean; is_loopback: boolean }[]
       outputs: { id: string; name: string; is_input: boolean; is_loopback: boolean }[]
+      receive_outputs?: { id: string; name: string }[]
     }>('/api/devices'),
 
  /** Per-app audio sessions (WASAPI helper, with fallback metadata) */
@@ -745,6 +746,12 @@ export const api = {
 
   cancelSpeechOutput: () =>
     request<{ status: string }>('/api/tts/cancel-output', { method: 'POST' }),
+
+  setReceivePlayback: (enabled: boolean, output_device?: string) =>
+    request<{ status: string; enabled: boolean; output_device: string }>('/api/receive/playback', {
+      method: 'POST',
+      body: JSON.stringify(output_device !== undefined ? { enabled, output_device } : { enabled }),
+    }),
 
   getGoogleTtsUsage: () =>
     request<{ month: string; used: number; limit: number }>('/api/tts/google-usage'),

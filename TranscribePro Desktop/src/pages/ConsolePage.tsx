@@ -21,8 +21,10 @@ import { SCENE_ORDER, getScene, sceneSettingsPatch, type SceneId } from '../shar
 import { ActionErrorBanner } from '../components/ActionErrorBanner'
 import { ToastStack, type ToastItem } from '../components/Toast'
 import { OutputVolumeControl } from '../components/OutputVolumeControl'
+import { ReceivePlaybackBar } from '../components/ReceivePlaybackBar'
 import { classifyError, isRecoveredByTranslation } from '../shared/errorMap'
 import { countRealSubtitles, resolveResumeActionMode, type ResumableSession } from '../shared/sessionResume'
+import { shouldWarnReceiveLoopback } from '../shared/receivePlayback'
 import { shouldSubmitTypedSpeechKey } from '../shared/typedSpeechKey'
 
 interface ConsolePageProps {
@@ -66,6 +68,10 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const [macAudio, setMacAudio] = useState(false)
   const [sendDevices, setSendDevices] = useState<{ label: string; val: string }[]>([])
   const [outputDevices, setOutputDevices] = useState<{ label: string; val: string }[]>([])
+  const [receiveOutputDevices, setReceiveOutputDevices] = useState<{ id: string; name: string }[]>([])
+  const [receiveTtsEnabled, setReceiveTtsEnabled] = useState(false)
+  const [receiveTtsOutputDevice, setReceiveTtsOutputDevice] = useState('system')
+  const [receiveTtsVolume, setReceiveTtsVolume] = useState(100)
   const [routes, setRoutes] = useState(DEFAULT_ROUTES)
   const [routesReady, setRoutesReady] = useState(false)
   const { source: languageSource, target: languageTarget, device: selectedDevice } = routes[streamType]
@@ -203,6 +209,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           if (output.id !== 'vb-cable') outputs.push({ label: output.name, val: output.id })
         }
         setOutputDevices(mac ? [{ label: 'BlackHole 2ch', val: 'vb-cable' }] : outputs)
+        setReceiveOutputDevices(d.receive_outputs || [])
       } catch {}
     }
     load()
@@ -453,7 +460,12 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       }))
     } else {
       api.updateSettings(direction === 'receive'
-        ? { last_receive_source_lang: source, last_receive_target_lang: target }
+        ? {
+            last_receive_source_lang: source,
+            last_receive_target_lang: target,
+            receive_tts_enabled: receiveTtsEnabled,
+            receive_tts_output_device: receiveTtsOutputDevice,
+          }
         : {
             last_send_source_lang: source, last_send_target_lang: target,
             last_send_input_device: device, last_send_output_device: macAudio ? 'vb-cable' : selectedOutputDevice,
@@ -471,7 +483,11 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       device_id: device,
       ...(opts?.resumeSessionId ? { resume_session_id: opts.resumeSessionId } : {}),
       ...(direction === 'receive'
-        ? { process_id: !macAudio && selectedProcess ? Number(selectedProcess) : undefined }
+        ? {
+            process_id: !macAudio && selectedProcess ? Number(selectedProcess) : undefined,
+            receive_tts_enabled: receiveTtsEnabled,
+            output_device: receiveTtsOutputDevice,
+          }
         : { output_device: macAudio ? 'vb-cable' : selectedOutputDevice, transcribe_only: transcribeOnly }),
     })
   }
@@ -533,6 +549,9 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         setTranscribeOnly(saved.last_send_transcribe_only ?? false)
         setTtsVolume(saved.tts_volume ?? 100)
         setTtsMuted(saved.tts_mute ?? false)
+        setReceiveTtsEnabled(saved.receive_tts_enabled ?? false)
+        setReceiveTtsOutputDevice(saved.receive_tts_output_device || 'system')
+        setReceiveTtsVolume(saved.receive_tts_volume ?? 100)
         setRoutesReady(true)
       }).catch(() => {
         if (active) retry = window.setTimeout(load, 2000)
@@ -596,6 +615,29 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
     && (virtualCableDetected === false || ((sendStatus.running || sendStatus.text_only) && speechOutput?.virtual_cable_unavailable))
     ? macAudio ? t('console.output_blackhole_missing') : t('console.output_virtual_missing')
     : ''
+  const receiveLoopbackWarn = shouldWarnReceiveLoopback({
+    macAudio,
+    receiveTtsEnabled,
+    selectedDevice: routes.receive.device,
+    selectedProcess,
+  })
+  const handleToggleReceiveTts = async (nextEnabled: boolean) => {
+    const previous = receiveTtsEnabled
+    setReceiveTtsEnabled(nextEnabled)
+    if (nextEnabled && !macAudio && !selectedProcess) {
+      setAdvancedOpen(true)
+    }
+    try {
+      await api.setReceivePlayback(nextEnabled, receiveTtsOutputDevice)
+    } catch (error) {
+      setReceiveTtsEnabled(previous)
+      pushToast({
+        title: t('console.receive_tts_toggle_failed', 'Could not toggle translated speech playback'),
+        message: (error as Error).message,
+        variant: 'warn',
+      })
+    }
+  }
   const canCancelSpeech = ((sendStatus.status === 'Stopping' && (!sendTranscribeOnly || sendStatus.text_only))
     || (sendStatus.text_only && (speechOutput?.pending ?? 0) > 0)) && speechOutput?.status !== 'cancelled'
   const cancelSpeech = () => {
@@ -940,11 +982,43 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
                 {targetLangOptions.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
               </select>
             </div>
+            <ReceivePlaybackBar
+              enabled={receiveTtsEnabled}
+              outputDevice={receiveTtsOutputDevice}
+              volume={receiveTtsVolume}
+              running={running}
+              routesReady={routesReady}
+              devices={receiveOutputDevices}
+              onToggleEnabled={(nextEnabled) => { void handleToggleReceiveTts(nextEnabled) }}
+              onSelectDevice={(nextDevice) => {
+                setReceiveTtsOutputDevice(nextDevice)
+                saveSendRoute({ receive_tts_output_device: nextDevice })
+              }}
+              onVolumeChange={(nextVolume) => setReceiveTtsVolume(nextVolume)}
+              onVolumeCommit={(nextVolume) => {
+                void api.updateSettings({ receive_tts_volume: nextVolume }).catch(() => {})
+              }}
+            />
           </div>
         ) : null}
 
+        {streamType === 'receive' && receiveLoopbackWarn && (
+          <p className="ctrl-output-warning" role="status">
+            {t('console.receive_loopback_warning', 'To prevent an audio loop, select your meeting app (e.g. Zoom / Chrome) in Audio scope below and wear headphones.')}
+          </p>
+        )}
+        {streamType === 'receive' && macAudio && receiveTtsEnabled && (
+          <p className="ctrl-output-warning" role="status">
+            {t('console.receive_tts_hint_mac', 'Wear headphones so translated audio does not bleed into your microphone.')}
+          </p>
+        )}
+
         {streamType === 'receive' ? (!macAudio && (
-          <details className="ctrl-advanced">
+          <details
+            className="ctrl-advanced"
+            open={advancedOpen}
+            onToggle={(event) => setAdvancedOpen((event.currentTarget as HTMLDetailsElement).open)}
+          >
             <summary
               className="ctrl-option-summary"
               title={t('console.advanced_audio', 'Advanced audio (per-app capture)')}

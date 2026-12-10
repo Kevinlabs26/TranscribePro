@@ -42,7 +42,7 @@ export interface StatusData {
 }
 
 export interface SpeechOutputData {
-  direction: 'send'
+  direction: Direction
   status: 'queued' | 'synthesizing' | 'playing' | 'played' | 'muted' | 'failed' | 'skipped' | 'cancelled'
   pending: number
   failed: number
@@ -160,6 +160,9 @@ export interface AppSettings {
   tts_openai_instructions?: string
   tts_volume: number
   tts_mute: boolean
+  receive_tts_enabled?: boolean
+  receive_tts_output_device?: string
+  receive_tts_volume?: number
   auto_record: boolean
   /** 0 = keep forever */
   recordings_retention_days?: number

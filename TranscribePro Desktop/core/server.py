@@ -795,7 +795,7 @@ def speaker_prepare():
 @app.get("/api/devices")
 def get_dev():
     from core.audio_capture import MAC_AUDIO, AudioPlayback, SystemAudioCapture, MicrophoneCapture
-    r = {"system_loopback": [], "microphones": [], "outputs": [], "mac_audio": MAC_AUDIO}
+    r = {"system_loopback": [], "microphones": [], "outputs": [], "receive_outputs": [], "mac_audio": MAC_AUDIO}
     try:
         for d in SystemAudioCapture.list_devices():
             r["system_loopback"].append({"id": d.id, "name": d.name})
@@ -812,6 +812,11 @@ def get_dev():
     try:
         for d in AudioPlayback.list_devices():
             r["outputs"].append({"id": d.id, "name": d.name})
+    except Exception:
+        pass
+    try:
+        for d in AudioPlayback.list_receive_devices():
+            r["receive_outputs"].append({"id": d.id, "name": d.name})
     except Exception:
         pass
     return r
@@ -1706,6 +1711,40 @@ async def cancel_tts_output():
         await pipeline.cancel_speech(announce=True)
     return {"status": "ok"}
 
+
+@app.post("/api/receive/playback")
+async def set_receive_playback(d: dict):
+    from core.errors import AudioDeviceError
+
+    if not isinstance(d, dict) or not isinstance(d.get("enabled"), bool):
+        return JSONResponse({"error": "Boolean enabled is required."}, status_code=422)
+    output_device = d.get("output_device")
+    if output_device is not None and not _valid_output_device(output_device):
+        return JSONResponse({"error": "Select an available playback device."}, status_code=422)
+    prev_enabled = settings.receive_tts_enabled
+    prev_device = settings.receive_tts_output_device
+    settings.receive_tts_enabled = d["enabled"]
+    if output_device is not None:
+        settings.receive_tts_output_device = output_device
+    try:
+        await translation_manager.set_receive_playback(
+            settings.receive_tts_enabled, settings.receive_tts_output_device
+        )
+    except AudioDeviceError as exc:
+        settings.receive_tts_enabled = prev_enabled
+        settings.receive_tts_output_device = prev_device
+        return JSONResponse({"error": redact_text(str(exc))}, status_code=409)
+    except Exception as exc:
+        settings.receive_tts_enabled = prev_enabled
+        settings.receive_tts_output_device = prev_device
+        return JSONResponse({"error": redact_text(str(exc))}, status_code=503)
+    save_settings()
+    return {
+        "status": "ok",
+        "enabled": settings.receive_tts_enabled,
+        "output_device": settings.receive_tts_output_device,
+    }
+
 @app.get("/api/recordings")
 def list_recs(limit: int = 50, session_id: str = "", favorites_only: bool = False):
     from core.recorder import audio_recorder
@@ -2018,6 +2057,8 @@ async def ws_stream(ws: WebSocket):
                         msg.get("device_id"),
                         process_id=msg.get("process_id"),
                         resume_session_id=msg.get("resume_session_id"),
+                        receive_tts_enabled=msg.get("receive_tts_enabled"),
+                        output_device=msg.get("output_device"),
                     )
                     send_status("receive")
                 elif cmd == "stop_receive":

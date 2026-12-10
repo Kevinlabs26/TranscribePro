@@ -39,7 +39,7 @@ class GeminiLivePipeline:
     """Real-time audio pipeline backed by Google Gemini Live BidiGenerateContent."""
 
     def __init__(self, direction, source_lang="en", target_lang="zh", device_id=None,
-                 output_device=None, process_id=None, *, sentence_ids=None, resume_session_id=None):
+                 output_device=None, process_id=None, *, sentence_ids=None, resume_session_id=None, receive_tts_enabled=False):
         self.direction = direction
         self.source_lang = source_lang
         self.target_lang = target_lang
@@ -52,11 +52,10 @@ class GeminiLivePipeline:
         self._requested_resume_session_id = (str(resume_session_id).strip() or None) if resume_session_id else None
         self._resumed = False
         self._timeline_offset_ms = 0
-        self.playback = AudioPlayback(output_device) if direction.value == "send" else None
-        self._relay = GeminiLivePlaybackRelay(self.playback) if self.playback else None
-        self.capture = None
-        self.recorder = AudioRecorder()
-        self.failed_translation_ids: set[int] = set()
+        self.playback = (AudioPlayback(output_device) if direction.value == "send" else
+                         AudioPlayback(output_device or "system", role="receive") if receive_tts_enabled else None)
+        self._relay = GeminiLivePlaybackRelay(self.playback, direction=direction.value) if self.playback else None
+        self.capture, self.recorder, self.failed_translation_ids = None, AudioRecorder(), set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._start_time: float | None = None
         self._timeline_start = 0.0
@@ -144,7 +143,7 @@ class GeminiLivePipeline:
             self.direction.value, self.device_id, self.process_id,
             mic_cls=MicrophoneCapture, process_cls=ProcessAudioCapture, system_cls=SystemAudioCapture,
         )
-        if self.playback:
+        if self.playback and self.direction.value == "send":
             self.playback.check_microphone_route(self.capture)
         self._live_client = self._build_client(self._effective_model)
         self.capture.add_callback(self._on_capture_chunk)
@@ -194,7 +193,8 @@ class GeminiLivePipeline:
     def _on_capture_chunk(self, samples: np.ndarray):
         if self._stopping or self._loop is None:
             return
-        chunk = np.zeros_like(samples) if (self.playback and self.playback.blocks_microphone()) else samples
+        mute_echo = self.direction.value == "send" and self.playback and self.playback.blocks_microphone()
+        chunk = np.zeros_like(samples) if mute_echo else samples
         chunk = self._noise_gate.filter_chunk(chunk)
         self._pcm_accumulator, frames = split_pcm16_chunks(
             self._pcm_accumulator, chunk, _CHUNK_SAMPLES_16K, float32_to_pcm16_bytes,

@@ -25,8 +25,9 @@ def _close_turn_queue(turn_queue: asyncio.Queue) -> None:
 class GeminiLivePlaybackRelay:
     """Streams per-turn 24 kHz translated speech to AudioPlayback with barge-in abort."""
 
-    def __init__(self, playback):
+    def __init__(self, playback, *, direction: str = "send"):
         self.playback = playback
+        self.direction = direction
         self.speech_pending = 0
         self.speech_failed = 0
         self.virtual_cable_unavailable = False
@@ -40,17 +41,17 @@ class GeminiLivePlaybackRelay:
         """Push one 24 kHz PCM16 frame for the active turn, starting playback if needed."""
         if not self.playback or self.speech_cancelled:
             return
-        if settings.tts_mute or settings.tts_volume <= 0:
+        is_muted = getattr(self.playback, "is_muted", None)
+        if is_muted() if callable(is_muted) else (settings.tts_mute or settings.tts_volume <= 0):
             if turn_id not in self._muted_turns:
                 self._muted_turns.add(turn_id)
-                logger.warning(
-                    "Gemini Live speech output muted (tts_mute={}, tts_volume={}) for sentence #{}",
-                    settings.tts_mute, settings.tts_volume, sentence_id,
-                )
+                logger.warning("Gemini Live speech output muted for {} sentence #{}", self.direction, sentence_id)
                 self.emit_status("muted", sentence_id=sentence_id)
             return
         if self._active_turn != turn_id or self._active_queue is None:
             self.finish_turn(self._active_turn)
+            if hasattr(self.playback, "reset_abort"):
+                self.playback.reset_abort()
             self._active_turn = turn_id
             turn_queue: asyncio.Queue = asyncio.Queue(maxsize=_MAX_TURN_QUEUE_FRAMES)
             self._active_queue = turn_queue
@@ -130,7 +131,7 @@ class GeminiLivePlaybackRelay:
         from core.pipeline import translation_manager
 
         translation_manager.emit("speech_output", {
-            "direction": "send",
+            "direction": self.direction,
             "status": status,
             "pending": self.speech_pending,
             "failed": self.speech_failed,

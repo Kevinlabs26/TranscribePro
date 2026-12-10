@@ -573,15 +573,31 @@ class MicrophoneCapture:
         return devices
 
 class AudioPlayback:
-    _output_lock = threading.Lock()
     ECHO_TAIL_SECONDS = 0.3
 
-    def __init__(self, device_id=None):
+    def __init__(self, device_id=None, *, role="send"):
         self.device_id = device_id
+        self.role = role
+        self._output_lock = threading.Lock()
         self._aborted = threading.Event()
         self._echo_until = 0.0
         self.uses_virtual_cable = False
         self.on_started = None
+
+    def reset_abort(self):
+        self._aborted.clear()
+
+    def volume_percent(self) -> int:
+        from config import settings
+
+        raw = settings.receive_tts_volume if self.role == "receive" else settings.tts_volume
+        return max(0, min(100, int(raw)))
+
+    def is_muted(self) -> bool:
+        from config import settings
+
+        enabled = getattr(settings, "receive_tts_enabled", False) if self.role == "receive" else not settings.tts_mute
+        return (not enabled) or self.volume_percent() <= 0
 
     def blocks_microphone(self):
         return not self.uses_virtual_cable and time.monotonic() < self._echo_until
@@ -623,6 +639,12 @@ class AudioPlayback:
         if cable is not None:
             outputs.insert(0, AudioDevice(id="vb-cable", name=cable[1]["name"], is_input=False))
         return outputs
+
+    @staticmethod
+    def list_receive_devices() -> List[AudioDevice]:
+        from core.receive_playback import list_receive_output_devices
+
+        return list_receive_output_devices(sd, MAC_AUDIO, AudioDevice)
 
     def _thread_start_callback(self, loop):
         on_started = self.on_started
@@ -688,7 +710,7 @@ class AudioPlayback:
         from config import settings
 
         def enabled():
-            return not self._aborted.is_set() and not settings.tts_mute and settings.tts_volume > 0
+            return not self._aborted.is_set() and not self.is_muted()
 
         def next_block():
             future = asyncio.run_coroutine_threadsafe(queue.get(), loop)
@@ -729,7 +751,7 @@ class AudioPlayback:
                 try:
                     stream.start()
                     while samples is not None and enabled():
-                        gain = max(0.0, min(1.0, settings.tts_volume / 100))
+                        gain = self.volume_percent() / 100
                         out_samples = samples * gain
                         if MAC_AUDIO and out_rate != sample_rate:
                             out_samples = resample_mono_float32(out_samples, sample_rate, out_rate)
@@ -768,6 +790,12 @@ class AudioPlayback:
 
         try:
             device = self.device_id
+            if self.role == "receive":
+                from core.receive_playback import resolve_receive_output_device
+
+                device, info = resolve_receive_output_device(sd, device, MAC_AUDIO)
+                self.uses_virtual_cable = False
+                return device, info
             if MAC_AUDIO:
                 self.device_id = "vb-cable"
                 cable = self._preferred_cable(sd.query_devices())
@@ -824,7 +852,7 @@ class AudioPlayback:
         import sounddevice as sd
         import soundfile as sf
         from config import settings
-        if settings.tts_mute or settings.tts_volume <= 0:
+        if self.is_muted():
             return False
         if os.name == "nt":
             import pythoncom
@@ -832,9 +860,9 @@ class AudioPlayback:
         try:
             samples, sample_rate = sf.read(io.BytesIO(data), dtype="float32")
             device, extra = self._device_options()
-            samples = samples * max(0.0, min(1.0, settings.tts_volume / 100))
+            samples = samples * (self.volume_percent() / 100)
             with self._output_lock:
-                if self._aborted.is_set() or settings.tts_mute or settings.tts_volume <= 0:
+                if self._aborted.is_set() or self.is_muted():
                     return False
                 self._echo_until = float("inf")
                 try:
@@ -842,6 +870,12 @@ class AudioPlayback:
                         from core.mac_audio_fallback import play_mac_audio_buffer
 
                         return play_mac_audio_buffer(
+                            sd, samples, sample_rate, device, extra, self._aborted, notify_started
+                        )
+                    if self.role == "receive":
+                        from core.receive_playback import play_output_stream_buffer
+
+                        return play_output_stream_buffer(
                             sd, samples, sample_rate, device, extra, self._aborted, notify_started
                         )
                     sd.play(samples, sample_rate, device=device, extra_settings=extra)

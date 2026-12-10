@@ -57,7 +57,7 @@ class TypedSpeechRejected(RuntimeError):
 
 
 class AudioTranslationPipeline:
-    def __init__(self, direction: PipelineDirection, source_lang="en", target_lang="zh", device_id=None, output_device=None, process_id=None, transcribe_only=False, *, text_only=False, sentence_ids=None, resume_session_id=None):
+    def __init__(self, direction: PipelineDirection, source_lang="en", target_lang="zh", device_id=None, output_device=None, process_id=None, transcribe_only=False, *, text_only=False, sentence_ids=None, resume_session_id=None, receive_tts_enabled=False):
         self.direction = direction
         self.source_lang = source_lang
         self.target_lang = target_lang
@@ -70,7 +70,12 @@ class AudioTranslationPipeline:
         self._requested_resume_session_id = (str(resume_session_id).strip() or None) if resume_session_id else None
         self._resumed = False
         self._timeline_offset_ms = 0
-        self.playback = AudioPlayback(output_device) if direction == PipelineDirection.SEND and not transcribe_only else None
+        if direction == PipelineDirection.SEND and not transcribe_only:
+            self.playback = AudioPlayback(output_device)
+        elif direction == PipelineDirection.RECEIVE and receive_tts_enabled and not transcribe_only:
+            self.playback = AudioPlayback(output_device or "system", role="receive")
+        else:
+            self.playback = None
         
         self.capture = None
         self.vad = None
@@ -173,7 +178,7 @@ class AudioTranslationPipeline:
                 sample_rate=16000
             )
 
-        if self.playback:
+        if self.playback and self.direction == PipelineDirection.SEND:
             self.playback.check_microphone_route(self.capture)
             
         self.vad = VADProcessor(
@@ -183,12 +188,13 @@ class AudioTranslationPipeline:
             # shortcut: pause-based boundaries, use sentence-aware buffering if short pauses still split clauses.
             min_silence_duration=(
                 max(settings.vad_silence_duration, SEND_MIN_SILENCE_SECONDS)
-                if self.playback else settings.vad_silence_duration
+                if (self.direction == PipelineDirection.SEND and self.playback) else settings.vad_silence_duration
             ),
             on_warning=self._on_vad_warning,
         )
         
-        self.capture.add_callback(self._feed_vad if self.playback else self.vad.process_audio)
+        use_echo_guard = self.direction == PipelineDirection.SEND and self.playback is not None
+        self.capture.add_callback(self._feed_vad if use_echo_guard else self.vad.process_audio)
         self.capture.add_callback(self._report_volume)
 
         # Live partial captions: second tap on the SAME stream. Purely
@@ -448,7 +454,7 @@ class AudioTranslationPipeline:
         s = self._streaming
         if s is None or not s.available or self._stopping:
             return
-        if self.playback and self.playback.blocks_microphone():
+        if self.direction == PipelineDirection.SEND and self.playback and self.playback.blocks_microphone():
             return
         try:
             text = s.feed(data)
@@ -524,9 +530,14 @@ class AudioTranslationPipeline:
     def has_pending_output(self):
         return self._typed_pending > 0 or self._speech_pending > 0
 
+    def _is_playback_muted(self) -> bool:
+        if self.playback and hasattr(self.playback, "is_muted"):
+            return self.playback.is_muted()
+        return bool(settings.tts_mute or settings.tts_volume <= 0)
+
     def _speech_status(self, status, message=None, *, sentence_id=None):
         translation_manager.emit("speech_output", {
-            "direction": "send",
+            "direction": self.direction.value,
             "status": status,
             "pending": self._speech_pending,
             "failed": self._speech_failed,
@@ -574,7 +585,9 @@ class AudioTranslationPipeline:
                 self._speech_status("playing", sentence_id=sid)
 
             try:
-                if not settings.tts_mute and settings.tts_volume > 0:
+                if self.playback and not self._is_playback_muted():
+                    if hasattr(self.playback, "reset_abort"):
+                        self.playback.reset_abort()
                     self._speech_status("synthesizing", sentence_id=sentence_id)
                     self.playback.on_started = on_started
                     if await tts_manager.speak(translated_text, self.target_lang, settings.tts_engine, self.playback):
@@ -720,7 +733,7 @@ class AudioTranslationPipeline:
                         await self._speech_slot.wait()
                 if self._speech_cancelled:
                     self._speech_status("cancelled", sentence_id=sid)
-                elif settings.tts_mute or settings.tts_volume <= 0:
+                elif self._is_playback_muted():
                     self._speech_status("muted", sentence_id=sid)
                 elif self._speech_queue.full():
                     self._speech_failed += 1
@@ -771,8 +784,11 @@ class TranslationManager:
     def emit(self, event_type, data):
         self._event_sink(event_type, data)
 
-    async def start_receive(self, source_lang="en", target_lang="zh", device_id=None, process_id=None, resume_session_id=None, **kw):
+    async def start_receive(self, source_lang="en", target_lang="zh", device_id=None, process_id=None, resume_session_id=None, receive_tts_enabled=None, output_device=None, **kw):
         await self.stop_receive()
+        eff_tts = settings.receive_tts_enabled if receive_tts_enabled is None else bool(receive_tts_enabled)
+        eff_output = settings.receive_tts_output_device if output_device is None else output_device
+        receive_playback_kw = {"output_device": eff_output, "receive_tts_enabled": True} if eff_tts else {}
         if _use_gemini_live():
             from core.gemini_live_pipeline import GeminiLivePipeline
             pipeline = GeminiLivePipeline(
@@ -783,6 +799,7 @@ class TranslationManager:
                 process_id=process_id,
                 sentence_ids=self._receive_sentence_ids,
                 resume_session_id=resume_session_id,
+                **receive_playback_kw,
             )
         else:
             pipeline = AudioTranslationPipeline(
@@ -793,6 +810,7 @@ class TranslationManager:
                 process_id=process_id,
                 sentence_ids=self._receive_sentence_ids,
                 resume_session_id=resume_session_id,
+                **receive_playback_kw,
             )
         try:
             pipeline.start()
@@ -887,6 +905,18 @@ class TranslationManager:
             except asyncio.QueueFull as exc:
                 raise TypedSpeechRejected("typed_queue_full") from exc
             return created
+
+    async def set_receive_playback(self, enabled: bool, output_device=None):
+        from core.gemini_live_playback import GeminiLivePlaybackRelay
+        from core.receive_playback import apply_live_receive_playback
+
+        await apply_live_receive_playback(
+            self.receive_pipeline,
+            bool(enabled),
+            output_device or settings.receive_tts_output_device,
+            AudioPlayback,
+            GeminiLivePlaybackRelay,
+        )
 
     async def stop_receive(self):
         if self.receive_pipeline:

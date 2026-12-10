@@ -425,6 +425,9 @@ class Settings(BaseSettings):
 
     last_receive_source_lang: str = Field(default="fr")
     last_receive_target_lang: str = Field(default="zh")
+    receive_tts_enabled: bool = Field(default=False)
+    receive_tts_output_device: str = Field(default="system")
+    receive_tts_volume: int = Field(default=100, ge=0, le=100)
     last_send_source_lang: str = Field(default="zh")
     last_send_target_lang: str = Field(default="fr")
     last_send_output_device: str = Field(default="default")

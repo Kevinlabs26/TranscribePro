@@ -310,7 +310,10 @@ const AppShell: React.FC = () => {
     receive: new Map(),
     send: new Map(),
   })
-  const pendingSpeechStatuses = useRef<Map<number, SpeechStatus>>(new Map())
+  const pendingSpeechStatuses = useRef<Record<Direction, Map<number, SpeechStatus>>>({
+    receive: new Map(),
+    send: new Map(),
+  })
   const [liveSubtitles, setLiveSubtitles] = useState<Record<Direction, SubtitleEntry[]>>({
     receive: [],
     send: [],
@@ -326,7 +329,7 @@ const AppShell: React.FC = () => {
   const resumeDividerSeq = useRef(0)
   const resetLiveSubtitles = useCallback((direction: Direction) => {
     liveSubtitleMaps.current[direction].clear()
-    if (direction === 'send') pendingSpeechStatuses.current.clear()
+    pendingSpeechStatuses.current[direction].clear()
     window.electronAPI?.sendSubtitleUpdate(direction, null)
     setLiveSubtitles((prev) => ({ ...prev, [direction]: [] }))
     setCopyProgress((prev) => ({ ...prev, [direction]: { scope: prev[direction].scope + 1, through: 0 } }))
@@ -360,11 +363,12 @@ const AppShell: React.FC = () => {
   const handleDaemonEvent = useCallback((event: WSEvent) => {
     window.dispatchEvent(new CustomEvent('transcribepro-ws', { detail: event }))
     if (event.type === 'speech_output') {
-      setSpeechOutput(event.data)
-      const map = liveSubtitleMaps.current.send
-      if (applySpeechOutputStatus(map, pendingSpeechStatuses.current, event.data)) {
-        const send = Array.from(map.values())
-        setLiveSubtitles(prev => ({ ...prev, send }))
+      const dir: Direction = event.data.direction === 'receive' ? 'receive' : 'send'
+      if (dir === 'send') setSpeechOutput(event.data)
+      const map = liveSubtitleMaps.current[dir]
+      if (applySpeechOutputStatus(map, pendingSpeechStatuses.current[dir], event.data)) {
+        const updated = Array.from(map.values())
+        setLiveSubtitles(prev => ({ ...prev, [dir]: updated }))
       }
     }
     if (event.type === 'session_ended') {
@@ -435,9 +439,11 @@ const AppShell: React.FC = () => {
         }),
         startMs: result.start_ms ?? previous?.startMs,
         endMs: result.end_ms ?? previous?.endMs,
-        speechStatus: direction === 'send'
-          ? consumeBufferedSpeechStatus(pendingSpeechStatuses.current, result.sentence_id, previous?.speechStatus)
-          : previous?.speechStatus,
+        speechStatus: consumeBufferedSpeechStatus(
+          pendingSpeechStatuses.current[direction],
+          result.sentence_id,
+          previous?.speechStatus,
+        ),
         translationFailed: result.translation_failed,
         historyEntryId: result.history_entry_id,
         sessionId: result.session_id,
