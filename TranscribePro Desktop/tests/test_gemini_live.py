@@ -721,3 +721,37 @@ def test_gemini_live_swahili_setup_and_language_mapping():
     assert recognized_language("Swahili") == "sw"
     assert language_display_name("sw") == "Swahili"
     assert get_language_display_name("sw") == "Swahili"
+
+
+def test_gemini_live_twenty_new_languages_setup_and_mappings():
+    from core.glossary_direction import normalize_glossary_lang
+    from core.mt_engine_base import get_language_display_name
+    from core.zh_normalize import language_display_name, recognized_language
+
+    translate_supported = [
+        "fil", "uk", "ne", "ro", "bg", "my", "hu", "el", "sr",
+        "sk", "mn", "he", "km", "lo", "hr", "ka", "hy", "lt",
+    ]
+    for code in translate_supported:
+        payload = build_setup_message("gemini-4-live-translate", "zh", code)["setup"]
+        assert payload["model"] == "models/gemini-4-live-translate"
+        assert payload["generationConfig"]["translationConfig"]["targetLanguageCode"] == code
+        assert recognized_language(code) == code
+        assert language_display_name(code) != code
+        assert get_language_display_name(code) != code
+
+    for fallback_code in ("ht", "hmn"):
+        payload = build_setup_message("gemini-4-live-translate", "zh", fallback_code)["setup"]
+        assert payload["model"] == "models/gemini-4-live"
+        assert "translationConfig" not in payload["generationConfig"]
+        assert recognized_language(fallback_code) == fallback_code
+
+    assert normalize_glossary_lang("马扎尔语") == "hu"
+    assert normalize_glossary_lang("蒙语") == "mn"
+    assert normalize_glossary_lang("克里奥尔语") == "ht"
+    assert normalize_glossary_lang("苗语") == "hmn"
+    assert normalize_glossary_lang("格鲁吉亚语") == "ka"
+    assert normalize_glossary_lang("亚美尼亚") == "hy"
+    assert normalize_glossary_lang("立陶宛") == "lt"
+    assert normalize_glossary_lang("高棉语") == "km"
+    assert normalize_glossary_lang("乌克兰语") == "uk"

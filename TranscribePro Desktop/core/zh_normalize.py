@@ -91,6 +91,11 @@ _LANGUAGE_NAMES = {
     "tr": "Turkish", "nl": "Dutch", "pl": "Polish", "sv": "Swedish",
     "da": "Danish", "fi": "Finnish", "no": "Norwegian", "cs": "Czech",
     "mg": "Malagasy", "sw": "Swahili",
+    "fil": "Filipino", "uk": "Ukrainian", "ne": "Nepali", "ro": "Romanian",
+    "bg": "Bulgarian", "my": "Burmese", "hu": "Hungarian", "el": "Greek",
+    "sr": "Serbian", "sk": "Slovak", "mn": "Mongolian", "hmn": "Hmong",
+    "he": "Hebrew", "km": "Khmer", "lo": "Lao", "hr": "Croatian",
+    "ka": "Georgian", "hy": "Armenian", "lt": "Lithuanian", "ht": "Haitian Creole",
 }
 _LANGUAGE_CODES = {name.casefold(): code for code, name in _LANGUAGE_NAMES.items()}
 
@@ -104,6 +109,10 @@ def recognized_language(value) -> str:
     if is_traditional_lang(code):
         return "zh-hant"
     primary = code.split("-", 1)[0]
+    if primary == "tl":
+        return "fil"
+    if primary == "iw":
+        return "he"
     return _LANGUAGE_CODES.get(code, primary if primary in _LANGUAGE_NAMES else "auto")
 
 

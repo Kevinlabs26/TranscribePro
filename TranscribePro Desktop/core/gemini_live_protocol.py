@@ -13,7 +13,7 @@ GEMINI_LIVE_INPUT_RATE = 16000
 GEMINI_LIVE_OUTPUT_RATE = 24000
 GEMINI_LIVE_MODELS = ("gemini-4-live-translate", "gemini-4-live")
 GEMINI_LIVE_VOICES = ("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
-GEMINI_LIVE_TRANSLATE_UNSUPPORTED_LANGS = frozenset({"mg"})
+GEMINI_LIVE_TRANSLATE_UNSUPPORTED_LANGS = frozenset({"mg", "ht", "hmn"})
 
 
 def resolve_effective_live_model(model: str, source_lang: str, target_lang: str) -> str:
@@ -49,9 +49,11 @@ _ASR_LOCALE_MAP = {
     "id": "id-ID",
     "hi": "hi-IN",
     "nl": "nl-NL",
-    "tr": "tr-TR",
-    "pl": "pl-PL",
-    "uk": "uk-UA",
+    "tr": "tr-TR", "pl": "pl-PL", "uk": "uk-UA",
+    "fil": "fil-PH", "ro": "ro-RO", "bg": "bg-BG", "hu": "hu-HU",
+    "el": "el-GR", "sr": "sr-RS", "sk": "sk-SK", "he": "he-IL",
+    "hr": "hr-HR", "lt": "lt-LT", "ka": "ka-GE", "hy": "hy-AM",
+    "km": "km-KH", "lo": "lo-LA", "my": "my-MM", "ne": "ne-NP", "mn": "mn-MN",
 }
 _CJK_BOUNDARY_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
 
@@ -72,6 +74,10 @@ def normalize_gemini_lang_code(code: str) -> str:
         return "mg"
     if lowered in ("sw", "sw-tz", "sw-ke"):
         return "sw"
+    if lowered in ("tl", "fil", "fil-ph"):
+        return "fil"
+    if lowered in ("iw", "he", "he-il"):
+        return "he"
     return raw
 
 

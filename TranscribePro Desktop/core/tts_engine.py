@@ -64,10 +64,20 @@ EDGE_DEFAULT_VOICES = {
     "no": "nb-NO-PernilleNeural", "nb": "nb-NO-PernilleNeural",
     "cs": "cs-CZ-VlastaNeural",
     "sw": "sw-TZ-RehemaNeural",
+    "fil": "fil-PH-BlessicaNeural", "tl": "fil-PH-BlessicaNeural",
+    "uk": "uk-UA-PolinaNeural", "ne": "ne-NP-HemkalaNeural",
+    "ro": "ro-RO-AlinaNeural", "bg": "bg-BG-KalinaNeural",
+    "my": "my-MM-NilarNeural", "hu": "hu-HU-NoemiNeural",
+    "el": "el-GR-AthinaNeural", "sr": "sr-RS-SophieNeural",
+    "sk": "sk-SK-ViktoriaNeural", "mn": "mn-MN-YesuiNeural",
+    "he": "he-IL-HilaNeural", "iw": "he-IL-HilaNeural",
+    "km": "km-KH-SreymomNeural", "lo": "lo-LA-KeomanyNeural",
+    "hr": "hr-HR-GabrijelaNeural", "ka": "ka-GE-EkaNeural",
+    "hy": "hy-AM-AnahitNeural", "lt": "lt-LT-OnaNeural",
 }
 
 # Console languages without a Microsoft Edge neural voice (use Gemini Live or OpenAI TTS).
-EDGE_UNSUPPORTED_LANGUAGES = frozenset({"mg"})
+EDGE_UNSUPPORTED_LANGUAGES = frozenset({"mg", "ht", "hmn"})
 
 
 def _ensure_sherpa_tts_bundle() -> Path:

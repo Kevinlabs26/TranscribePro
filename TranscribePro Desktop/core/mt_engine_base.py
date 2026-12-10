@@ -25,6 +25,12 @@ def get_language_display_name(code):
         "tr": "Turkish", "nl": "Dutch", "pl": "Polish", "sv": "Swedish",
         "da": "Danish", "fi": "Finnish", "no": "Norwegian", "cs": "Czech",
         "mg": "Malagasy", "sw": "Swahili",
+        "fil": "Filipino", "tl": "Filipino", "uk": "Ukrainian", "ne": "Nepali",
+        "ro": "Romanian", "bg": "Bulgarian", "my": "Burmese", "hu": "Hungarian",
+        "el": "Greek", "sr": "Serbian", "sk": "Slovak", "mn": "Mongolian",
+        "hmn": "Hmong", "he": "Hebrew", "iw": "Hebrew", "km": "Khmer",
+        "lo": "Lao", "hr": "Croatian", "ka": "Georgian", "hy": "Armenian",
+        "lt": "Lithuanian", "ht": "Haitian Creole",
     }
     if not code:
         return "auto"

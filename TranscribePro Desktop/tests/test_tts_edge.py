@@ -114,13 +114,32 @@ def test_edge_defaults_cover_every_console_target_language():
     assert set(codes) - {"auto"} - EDGE_UNSUPPORTED_LANGUAGES <= EDGE_DEFAULT_VOICES.keys()
 
 
-def test_edge_rejects_malagasy_with_clear_error(edge):
+@pytest.mark.parametrize("lang_code", ["mg", "ht", "hmn"])
+def test_edge_rejects_unsupported_languages_with_clear_error(edge, lang_code):
     manager = TTSManager()
     with pytest.raises(TTSUnavailable, match=r"Gemini Live"):
-        asyncio.run(manager._synthesize_edge("Manao ahoana", language="mg"))
+        asyncio.run(manager._synthesize_edge("Hello", language=lang_code))
     with pytest.raises(TTSUnavailable):
-        asyncio.run(manager.synthesize("Manao ahoana", language="mg", engine="edge"))
+        asyncio.run(manager.synthesize("Hello", language=lang_code, engine="edge"))
     assert edge == []
+
+
+@pytest.mark.parametrize("code,expected_voice", [
+    ("fil", "fil-PH-BlessicaNeural"), ("uk", "uk-UA-PolinaNeural"),
+    ("ne", "ne-NP-HemkalaNeural"), ("ro", "ro-RO-AlinaNeural"),
+    ("bg", "bg-BG-KalinaNeural"), ("my", "my-MM-NilarNeural"),
+    ("hu", "hu-HU-NoemiNeural"), ("el", "el-GR-AthinaNeural"),
+    ("sr", "sr-RS-SophieNeural"), ("sk", "sk-SK-ViktoriaNeural"),
+    ("mn", "mn-MN-YesuiNeural"), ("he", "he-IL-HilaNeural"),
+    ("km", "km-KH-SreymomNeural"), ("lo", "lo-LA-KeomanyNeural"),
+    ("hr", "hr-HR-GabrijelaNeural"), ("ka", "ka-GE-EkaNeural"),
+    ("hy", "hy-AM-AnahitNeural"), ("lt", "lt-LT-OnaNeural"),
+])
+def test_edge_supports_new_languages(edge, code, expected_voice):
+    assert EDGE_DEFAULT_VOICES[code] == expected_voice
+    data, mime = asyncio.run(TTSManager().synthesize("test", language=code, engine="edge"))
+    assert data == b"ID3test-audio" and mime == "audio/mpeg"
+    assert edge[0]["voice"] == expected_voice
 
 
 @pytest.mark.parametrize("failure", ["empty", "network", "timeout"])
