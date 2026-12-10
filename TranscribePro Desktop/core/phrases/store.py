@@ -130,6 +130,26 @@ class PhraseStore:
         """, (category_id,)).fetchone()
         return dict(row) if row else None
 
+    @staticmethod
+    def _normalize_id_list(ids: List[int]) -> List[int]:
+        seen = set()
+        result: List[int] = []
+        for raw in ids or []:
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 and raw not in seen:
+                seen.add(raw)
+                result.append(raw)
+        return result
+
+    def reorder_categories(self, ordered_ids: List[int]) -> int:
+        valid = self._normalize_id_list(ordered_ids)
+        if not valid:
+            return 0
+        conn = self._get_conn()
+        for idx, cid in enumerate(valid, start=1):
+            conn.execute("UPDATE phrase_categories SET sort_order = ? WHERE id = ?", (idx, cid))
+        conn.commit()
+        return len(valid)
+
     def delete_category(self, category_id: int) -> bool:
         conn = self._get_conn()
         cur = conn.execute("DELETE FROM phrase_categories WHERE id = ?", (category_id,))
@@ -239,6 +259,16 @@ class PhraseStore:
         cur = conn.execute(f"DELETE FROM phrases WHERE id IN ({placeholders})", valid)
         conn.commit()
         return cur.rowcount
+
+    def reorder_phrases(self, ordered_ids: List[int]) -> int:
+        valid = self._normalize_id_list(ordered_ids)
+        if not valid:
+            return 0
+        conn = self._get_conn()
+        for idx, pid in enumerate(valid, start=1):
+            conn.execute("UPDATE phrases SET sort_order = ? WHERE id = ?", (idx, pid))
+        conn.commit()
+        return len(valid)
 
     def clear_all(self) -> None:
         conn = self._get_conn()

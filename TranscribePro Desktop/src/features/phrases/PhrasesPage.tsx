@@ -10,9 +10,9 @@ import { PhraseCard } from './PhraseCard'
 import { PhraseEditorModal } from './PhraseEditorModal'
 import { PhraseToolbar } from './PhraseToolbar'
 import { phrasesApi } from './api'
-import { extractStepGroups, filterPhrases, groupPhrasesByStep } from './helpers'
+import { computeReorderedIds, extractStepGroups, filterPhrases, groupPhrasesByStep } from './helpers'
 import { usePhrases } from './usePhrases'
-import type { PhraseDraft, PhraseItem } from './types'
+import type { PhraseDragState, PhraseDraft, PhraseItem } from './types'
 import './phrases.css'
 
 /** Custom dark window chrome matching the main window for frameless popout mode. */
@@ -41,6 +41,8 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
   const store = usePhrases()
   const [editorDraft, setEditorDraft] = useState<PhraseDraft | null>(null)
   const [alwaysOnTop, setAlwaysOnTop] = useState(false)
+  const [dragState, setDragState] = useState<PhraseDragState>(null)
+  const [cardDropTarget, setCardDropTarget] = useState<{ id: number; pos: 'before' | 'after' } | null>(null)
 
   useEffect(() => {
     if (!popout) return
@@ -116,6 +118,33 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
     favorite: item.favorite,
   })
 
+  const clearDrag = () => {
+    setDragState(null)
+    setCardDropTarget(null)
+  }
+
+  const handleCardDrop = async (targetId: number, placeAfter: boolean, e: React.DragEvent) => {
+    e.preventDefault()
+    const dragged = dragState
+    clearDrag()
+    if (!dragged || dragged.kind !== 'phrase' || dragged.id === targetId) return
+    const srcItem = store.phrases.find((p) => p.id === dragged.id)
+    const tgtItem = store.phrases.find((p) => p.id === targetId)
+    if (!srcItem || !tgtItem) return
+    const reordered = computeReorderedIds(store.phrases.map((p) => p.id), dragged.id, targetId, placeAfter)
+    const movedStep = srcItem.step_group !== tgtItem.step_group
+      ? { id: srcItem.id, step_group: tgtItem.step_group }
+      : undefined
+    if (reordered || movedStep) {
+      await store.reorderPhrases(reordered ?? store.phrases.map((p) => p.id), movedStep)
+    }
+  }
+
+  const handleCategoryReorder = (draggedCatId: number, targetCatId: number, placeAfter: boolean) => {
+    const reordered = computeReorderedIds(store.categories.map((c) => c.id), draggedCatId, targetCatId, placeAfter)
+    if (reordered) void store.reorderCategories(reordered)
+  }
+
   return (
     <div className={`ph-page${popout ? ' ph-page--popout' : ''}`}>
       {popout && <PopoutTitleBar />}
@@ -144,10 +173,16 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
             totalCount={store.phrases.length}
             favoriteCount={favoriteCount}
             selected={store.selectedCategory}
+            dragState={dragState}
             onSelect={store.setSelectedCategory}
             onAdd={async (name) => { await store.addCategory(name) }}
             onRename={store.renameCategory}
             onDelete={store.removeCategory}
+            onStartCategoryDrag={(id) => { setCardDropTarget(null); setDragState({ kind: 'category', id }) }}
+            onEndDrag={clearDrag}
+            onDropPhraseToCategory={(pid, cid) => { void store.movePhraseToCategory(pid, cid) }}
+            onDropPhraseToFavorites={(pid) => { void store.pinPhraseFavorite(pid) }}
+            onReorderCategory={handleCategoryReorder}
           />
           <main className="ph-content">
             {!store.loading && grouped.length === 0 ? (
@@ -167,11 +202,26 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
                         key={item.id}
                         item={item}
                         playingMode={store.playingId === item.id ? store.playingMode : null}
+                        dragActive={dragState?.kind === 'phrase' && dragState.id === item.id}
+                        dropPosition={cardDropTarget?.id === item.id ? cardDropTarget.pos : null}
                         onPlay={(id, mode) => { void handlePlay(id, mode) }}
                         onStop={() => { void store.stopPlayback() }}
                         onToggleFavorite={(target) => { void store.toggleFavorite(target) }}
                         onEdit={openEditDraft}
                         onDelete={(id) => { void store.removePhrase(id) }}
+                        onDragStartCard={(id, e) => {
+                          e.dataTransfer.effectAllowed = 'move'
+                          e.dataTransfer.setData('text/plain', `phrase:${id}`)
+                          setDragState({ kind: 'phrase', id })
+                        }}
+                        onDragOverCard={(id, placeAfter, e) => {
+                          if (dragState?.kind !== 'phrase' || dragState.id === id) return
+                          e.preventDefault()
+                          e.dataTransfer.dropEffect = 'move'
+                          setCardDropTarget({ id, pos: placeAfter ? 'after' : 'before' })
+                        }}
+                        onDropOnCard={(id, placeAfter, e) => { void handleCardDrop(id, placeAfter, e) }}
+                        onDragEndCard={clearDrag}
                       />
                     ))}
                   </div>

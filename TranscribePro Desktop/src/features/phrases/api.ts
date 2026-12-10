@@ -28,6 +28,8 @@ export const phrasesApi = {
     phraseRequest<{ category: PhraseCategory }>(`/api/phrases/categories/${id}`, { method: 'PUT', body: JSON.stringify({ name }) }),
   deleteCategory: (id: number) =>
     phraseRequest<{ status: string }>(`/api/phrases/categories/${id}`, { method: 'DELETE' }),
+  reorderCategories: (ids: number[]) =>
+    phraseRequest<{ status: string; updated: number }>('/api/phrases/categories/reorder', { method: 'POST', body: JSON.stringify({ ids }) }),
 
   listPhrases: () => phraseRequest<{ phrases: PhraseItem[] }>('/api/phrases'),
   createPhrase: (draft: PhraseDraft) =>
@@ -36,6 +38,8 @@ export const phrasesApi = {
     phraseRequest<{ phrase: PhraseItem }>(`/api/phrases/${id}`, { method: 'PUT', body: JSON.stringify(draft) }),
   deletePhrase: (id: number) =>
     phraseRequest<{ status: string }>(`/api/phrases/${id}`, { method: 'DELETE' }),
+  reorderPhrases: (ids: number[]) =>
+    phraseRequest<{ status: string; updated: number }>('/api/phrases/reorder', { method: 'POST', body: JSON.stringify({ ids }) }),
 
   translateDraft: (source_text: string, target_lang: string, source_lang = 'zh') =>
     phraseRequest<{ translated_text: string }>('/api/phrases/translate', {

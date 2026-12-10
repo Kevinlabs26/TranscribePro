@@ -48,3 +48,19 @@ export function extractStepGroups(phrases: PhraseItem[]): string[] {
   }
   return Array.from(seen)
 }
+
+/** Compute a new ID order when moving draggedId before or after targetId. */
+export function computeReorderedIds(
+  ids: number[],
+  draggedId: number,
+  targetId: number,
+  placeAfter: boolean,
+): number[] | null {
+  if (draggedId === targetId || !ids.includes(draggedId) || !ids.includes(targetId)) return null
+  const remaining = ids.filter((id) => id !== draggedId)
+  const targetIdx = remaining.indexOf(targetId)
+  if (targetIdx < 0) return null
+  remaining.splice(placeAfter ? targetIdx + 1 : targetIdx, 0, draggedId)
+  if (remaining.every((id, idx) => id === ids[idx])) return null
+  return remaining
+}

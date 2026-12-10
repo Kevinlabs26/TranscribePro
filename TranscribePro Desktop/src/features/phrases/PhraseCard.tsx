@@ -7,22 +7,44 @@ interface PhraseCardProps {
   item: PhraseItem
   compact?: boolean
   playingMode: PhrasePlayMode | null
+  dragActive?: boolean
+  dropPosition?: 'before' | 'after' | null
   onPlay: (id: number, mode: PhrasePlayMode) => void
   onStop: () => void
   onToggleFavorite: (item: PhraseItem) => void
   onEdit?: (item: PhraseItem) => void
   onDelete?: (id: number) => void
+  onDragStartCard?: (id: number, e: React.DragEvent) => void
+  onDragOverCard?: (id: number, placeAfter: boolean, e: React.DragEvent) => void
+  onDropOnCard?: (id: number, placeAfter: boolean, e: React.DragEvent) => void
+  onDragEndCard?: () => void
 }
 
 export const PhraseCard: React.FC<PhraseCardProps> = ({
-  item, compact = false, playingMode, onPlay, onStop, onToggleFavorite, onEdit, onDelete,
+  item, compact = false, playingMode, dragActive = false, dropPosition = null,
+  onPlay, onStop, onToggleFavorite, onEdit, onDelete,
+  onDragStartCard, onDragOverCard, onDropOnCard, onDragEndCard,
 }) => {
   const { t } = useTranslation()
   const isSending = playingMode === 'send'
   const isPreviewing = playingMode === 'preview'
+  const canDrag = !compact && Boolean(onDragStartCard)
+  const calcAfter = (e: React.DragEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    return e.clientY >= rect.top + rect.height / 2
+  }
+  const dropCls = dropPosition === 'before' ? ' is-drop-before' : dropPosition === 'after' ? ' is-drop-after' : ''
 
   return (
-    <div className={`ph-card${compact ? ' ph-card--compact' : ''}${playingMode ? ' is-playing' : ''}`}>
+    <div
+      className={`ph-card${compact ? ' ph-card--compact' : ''}${playingMode ? ' is-playing' : ''}${dragActive ? ' is-dragging' : ''}${dropCls}`}
+      draggable={canDrag}
+      onDragStart={(e) => onDragStartCard?.(item.id, e)}
+      onDragOver={(e) => onDragOverCard?.(item.id, calcAfter(e), e)}
+      onDrop={(e) => onDropOnCard?.(item.id, calcAfter(e), e)}
+      onDragEnd={() => onDragEndCard?.()}
+    >
+      {canDrag && <span className="ph-drag-handle" aria-hidden="true">⋮⋮</span>}
       <div className="ph-card-body">
         {!compact && (item.category_name || item.step_group) && (
           <div className="ph-card-meta">

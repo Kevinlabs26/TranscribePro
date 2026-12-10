@@ -22,6 +22,7 @@ export interface PhraseItem {
 
 export type PhrasePlayMode = 'send' | 'preview'
 export type CategorySelection = 'all' | 'favorites' | number
+export type PhraseDragState = { kind: 'phrase' | 'category'; id: number } | null
 
 export interface PhraseDraft {
   id?: number

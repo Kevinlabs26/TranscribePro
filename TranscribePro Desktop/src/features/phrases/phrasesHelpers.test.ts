@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractStepGroups, filterPhrases, groupPhrasesByStep } from './helpers'
+import { computeReorderedIds, extractStepGroups, filterPhrases, groupPhrasesByStep } from './helpers'
 import type { PhraseItem } from './types'
 
 const SAMPLE: PhraseItem[] = [
@@ -26,5 +26,12 @@ describe('phrase helpers', () => {
     const groups = groupPhrasesByStep(SAMPLE)
     expect(groups.map(g => g.step)).toEqual(['第1步', '第2步'])
     expect(extractStepGroups(SAMPLE)).toEqual(['第1步', '第2步'])
+  })
+
+  it('computes reordered ID lists for drag-and-drop and returns null on no-op', () => {
+    expect(computeReorderedIds([10, 20, 30], 30, 10, false)).toEqual([30, 10, 20])
+    expect(computeReorderedIds([10, 20, 30], 10, 30, true)).toEqual([20, 30, 10])
+    expect(computeReorderedIds([10, 20, 30], 10, 20, false)).toBeNull()
+    expect(computeReorderedIds([10, 20, 30], 99, 20, true)).toBeNull()
   })
 })

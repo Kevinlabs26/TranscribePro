@@ -83,6 +83,38 @@ export function usePhrases() {
     await reload()
   }, [reload])
 
+  const movePhraseToCategory = useCallback(async (phraseId: number, categoryId: number | null) => {
+    await phrasesApi.updatePhrase(phraseId, { category_id: categoryId })
+    await reload()
+  }, [reload])
+
+  const pinPhraseFavorite = useCallback(async (phraseId: number) => {
+    await phrasesApi.updatePhrase(phraseId, { favorite: true })
+    await reload()
+  }, [reload])
+
+  const reorderPhrases = useCallback(async (orderedIds: number[], movedStep?: { id: number; step_group: string }) => {
+    const rank = new Map(orderedIds.map((id, idx) => [id, idx]))
+    setPhrases((cur) => {
+      const next = cur.map((item) => (
+        movedStep && item.id === movedStep.id ? { ...item, step_group: movedStep.step_group } : item
+      ))
+      return next.sort((a, b) => (rank.get(a.id) ?? 999999) - (rank.get(b.id) ?? 999999))
+    })
+    if (movedStep) {
+      await phrasesApi.updatePhrase(movedStep.id, { step_group: movedStep.step_group })
+    }
+    await phrasesApi.reorderPhrases(orderedIds)
+    await reload()
+  }, [reload])
+
+  const reorderCategories = useCallback(async (orderedIds: number[]) => {
+    const rank = new Map(orderedIds.map((id, idx) => [id, idx]))
+    setCategories((cur) => [...cur].sort((a, b) => (rank.get(a.id) ?? 999999) - (rank.get(b.id) ?? 999999)))
+    await phrasesApi.reorderCategories(orderedIds)
+    await reload()
+  }, [reload])
+
   return {
     categories, phrases, loading, playingId, playingMode,
     selectedCategory, setSelectedCategory,
@@ -90,5 +122,6 @@ export function usePhrases() {
     searchQuery, setSearchQuery,
     reload, play, stopPlayback, savePhrase, removePhrase, toggleFavorite,
     addCategory, renameCategory, removeCategory,
+    movePhraseToCategory, pinPhraseFavorite, reorderPhrases, reorderCategories,
   }
 }

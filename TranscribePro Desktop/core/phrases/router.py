@@ -41,6 +41,14 @@ def create_category(d: dict):
         return JSONResponse({"error": str(exc)}, status_code=422)
 
 
+@router.post("/categories/reorder")
+def reorder_categories(d: dict):
+    ids = (d or {}).get("ids")
+    if not isinstance(ids, list):
+        return JSONResponse({"error": "ids list required."}, status_code=422)
+    return {"status": "ok", "updated": phrase_store.reorder_categories(ids)}
+
+
 @router.put("/categories/{category_id}")
 def rename_category(category_id: int, d: dict):
     try:
@@ -82,6 +90,14 @@ def create_phrase(d: dict):
         return {"phrase": phrase}
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
+
+
+@router.post("/reorder")
+def reorder_phrases(d: dict):
+    ids = (d or {}).get("ids")
+    if not isinstance(ids, list):
+        return JSONResponse({"error": "ids list required."}, status_code=422)
+    return {"status": "ok", "updated": phrase_store.reorder_phrases(ids)}
 
 
 @router.put("/{phrase_id}")
