@@ -65,6 +65,24 @@ def _bounded_provider_prompt(*parts: str) -> str:
     return prompt.encode("utf-8")[:ASR_PROVIDER_PROMPT_MAX_BYTES].decode("utf-8", errors="ignore").rstrip(" ,")
 
 
+def _normalize_whisper_language(language: Optional[str]) -> Optional[str]:
+    """Map UI language codes to Whisper-accepted ISO-639-1 codes, or None for auto-detect."""
+    raw = str(language or "").strip().lower().replace("_", "-")
+    if not raw or raw == "auto":
+        return None
+    if raw.startswith("zh"):
+        return "zh"
+    primary = raw.split("-", 1)[0]
+    if primary in ("fil", "tl"):
+        return "tl"
+    if primary == "iw":
+        return "he"
+    # Whisper's 99-language tokenizer omits Hmong; fall back to auto-detect instead of failing.
+    if primary == "hmn":
+        return None
+    return primary
+
+
 class ASRManager:
     # Cooldown after a local-model load failure: stop retrying the
     # download for this many seconds so a transient error (missing file,
@@ -91,9 +109,10 @@ class ASRManager:
         is_groq = urlsplit(url).hostname == "api.groq.com"
         if is_groq:
             data["response_format"] = "verbose_json"
-        if language and language != "auto":
-            # Whisper only accepts bare `zh` (no zh-CN); script is controlled via prompt + post-normalize.
-            data["language"] = "zh" if str(language).lower().startswith("zh") else language
+        whisper_lang = _normalize_whisper_language(language)
+        if whisper_lang:
+            # Whisper accepts ISO-639-1 codes such as bare `zh` and `tl`.
+            data["language"] = whisper_lang
         from core.glossary import glossary_manager
         glossary_bits = glossary_manager.asr_hint(language) if settings.asr_cloud_glossary_hints else ""
         script_prompt = asr_script_prompt(language)
@@ -277,9 +296,7 @@ class ASRManager:
         from core.zh_normalize import asr_script_prompt, normalize_chinese_text
         model = self._ensure_local_model()
         audio, sr = self._prepare_audio(audio_data, sample_rate)
-        lang = None if not language or language == "auto" else language
-        if lang and str(lang).lower().startswith("zh"):
-            lang = "zh"
+        lang = _normalize_whisper_language(language)
         glossary = self._glossary_prompt()
         script_prompt = asr_script_prompt(language)
         prompt_parts = [p for p in (script_prompt, glossary) if p]
