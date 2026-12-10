@@ -129,6 +129,8 @@ function createMainWindow(): void {
   })
 
   mainWindow.on('closed', () => {
+    subtitleWindowManager.destroy()
+    phraseWindowManager.destroy()
     mainWindow = null
   })
 

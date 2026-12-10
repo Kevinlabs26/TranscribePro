@@ -116,10 +116,11 @@ export class PhraseWindowManager {
   }
 
   private loadAndBindEvents(win: BrowserWindow): void {
+    const popoutHash = this._alwaysOnTop ? '/phrases-popout?pin=1' : '/phrases-popout'
     const devServerUrl = !app.isPackaged && process.env.VITE_DEV_SERVER_URL?.replace(/\/$/, '')
     const loadPromise = devServerUrl
-      ? win.loadURL(`${devServerUrl}/#/phrases-popout`)
-      : win.loadFile(path.join(__dirname, '../../../dist/index.html'), { hash: '/phrases-popout' })
+      ? win.loadURL(`${devServerUrl}/#${popoutHash}`)
+      : win.loadFile(path.join(__dirname, '../../../dist/index.html'), { hash: popoutHash })
     loadPromise.catch((err) => logger.error(`Phrase window load rejected: ${err}`))
     win.once('ready-to-show', () => win.show())
     win.webContents.on('before-input-event', (event, input) => {

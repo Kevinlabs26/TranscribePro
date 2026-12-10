@@ -40,7 +40,9 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
   const { toast } = useFeedback()
   const store = usePhrases()
   const [editorDraft, setEditorDraft] = useState<PhraseDraft | null>(null)
-  const [alwaysOnTop, setAlwaysOnTop] = useState(false)
+  const [alwaysOnTop, setAlwaysOnTop] = useState(
+    () => popout && new URLSearchParams(window.location.hash.split('?')[1] || '').get('pin') === '1',
+  )
   const [dragState, setDragState] = useState<PhraseDragState>(null)
   const [cardDropTarget, setCardDropTarget] = useState<{ id: number; pos: 'before' | 'after' } | null>(null)
 
