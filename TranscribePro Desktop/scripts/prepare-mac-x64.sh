@@ -53,7 +53,12 @@ PKG_CONFIG_PATH="$work/ffmpeg/lib/pkgconfig" "$build_python" -I -m pip --isolate
 
 # Apply the reviewed Windows version pins where they also resolve on macOS.
 sed -E 's/ --hash=sha256:[0-9a-f]{64}$//' requirements-windows-py314.lock > "$work/constraints.txt"
-"$python" -I -m pip --isolated install --only-binary=:all: --no-binary=zhconv \
+# cryptography 51 does not publish an Intel macOS wheel. Build the pinned
+# source distribution against the runner's OpenSSL installation.
+export OPENSSL_DIR="$(brew --prefix openssl@3)"
+command -v rustc >/dev/null
+test -d "$OPENSSL_DIR"
+"$python" -I -m pip --isolated install --only-binary=:all: --no-binary=zhconv,cryptography \
     -c "$work/constraints.txt" -r requirements.txt "$work"/wheel/*.whl
 "$python" -I -m pip check
 "$python" -I -B -c '
