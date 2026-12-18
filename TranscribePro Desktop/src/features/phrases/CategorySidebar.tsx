@@ -69,11 +69,16 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
     if (dragState.kind === 'phrase') {
       e.preventDefault()
       e.dataTransfer.dropEffect = 'move'
-      setHoverTarget({ type: 'folder', id: catId })
+      setHoverTarget((prev) => (prev?.type === 'folder' && prev.id === catId ? prev : { type: 'folder', id: catId }))
     } else if (dragState.kind === 'category' && dragState.id !== catId) {
       e.preventDefault()
       e.dataTransfer.dropEffect = 'move'
-      setHoverTarget({ type: 'reorder', id: catId, placeAfter: calcAfter(e) })
+      const nextAfter = calcAfter(e)
+      setHoverTarget((prev) => (
+        prev?.type === 'reorder' && prev.id === catId && prev.placeAfter === nextAfter
+          ? prev
+          : { type: 'reorder', id: catId, placeAfter: nextAfter }
+      ))
     }
   }
 
@@ -101,7 +106,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
             if (dragState?.kind !== 'phrase') return
             e.preventDefault()
             e.dataTransfer.dropEffect = 'move'
-            setHoverTarget({ type: 'favorites' })
+            setHoverTarget((prev) => (prev?.type === 'favorites' ? prev : { type: 'favorites' }))
           }}
           onDragLeave={clearLeave}
           onDrop={(e) => {

@@ -11,6 +11,7 @@ import { MicEmptyIcon, PlayIcon, PauseIcon, DownloadIcon, TrashIcon, CloseIcon, 
 import { EmptyState } from '../components/EmptyState'
 import { useTranslation } from '../i18n'
 import { useFeedback } from '../components/AppFeedback'
+import { RecordingStickyPlayer, syntheticPeaks } from '../components/RecordingStickyPlayer'
 import {
   RecordingPlayer,
   extractPeaksFromWavPcm,
@@ -27,15 +28,6 @@ function formatDuration(sec: number): string {
   const m = Math.floor(sec / 60)
   const s = Math.floor(sec % 60)
   return `${m}:${s.toString().padStart(2, '0')}`
-}
-
-function formatClock(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return '0:00'
-  const h = Math.floor(sec / 3600)
-  const m = Math.floor((sec % 3600) / 60)
-  const s = Math.floor(sec % 60)
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-  return `${m}:${String(s).padStart(2, '0')}`
 }
 
 function parseWhen(rec: RecordingInfo): Date | null {
@@ -101,19 +93,6 @@ async function extractPeaks(data: ArrayBuffer, barCount = 96): Promise<number[]>
   }
 }
 
-/** Decorative fallback when decode fails — sparse, speech-like envelope */
-function syntheticPeaks(seed: string, n = 96): number[] {
-  let h = 0
-  for (let i = 0; i < seed.length; i++) h = (h * 33 + seed.charCodeAt(i)) >>> 0
-  return Array.from({ length: n }, (_, i) => {
-    const envelope = 0.35 + 0.55 * Math.sin((i / n) * Math.PI) // louder mid, soft ends
-    const a = Math.abs(Math.sin((i + (h % 17)) * 0.55))
-    const b = Math.abs(Math.sin((i * 0.19) + (h % 9)))
-    const noise = ((h >> (i % 8)) & 3) * 0.04
-    return Math.max(0.06, Math.min(1, envelope * (0.25 + a * 0.55 + b * 0.2) + noise))
-  })
-}
-
 /** Map fetch/audio errors → user-facing copy (401 / 404 / decode / network). */
 function mapPlayError(
   err: unknown,
@@ -160,9 +139,26 @@ export const RecordingsPage: React.FC = () => {
   const [playError, setPlayError] = useState('')
   const [retryFilename, setRetryFilename] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
-  const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [peaks, setPeaks] = useState<number[]>([])
+  const playbackTimeSecRef = useRef(0)
+  const lastPublishedTimeRef = useRef(0)
+  const playbackTimeListenersRef = useRef(new Set<() => void>())
+  const publishPlaybackTime = useCallback((sec: number, force = false) => {
+    playbackTimeSecRef.current = sec
+    if (!force && Math.abs(sec - lastPublishedTimeRef.current) < 0.1) return
+    lastPublishedTimeRef.current = sec
+    for (const listener of playbackTimeListenersRef.current) {
+      listener()
+    }
+  }, [])
+  const subscribePlaybackTime = useCallback((listener: () => void) => {
+    playbackTimeListenersRef.current.add(listener)
+    return () => {
+      playbackTimeListenersRef.current.delete(listener)
+    }
+  }, [])
+  const getPlaybackTimeSec = useCallback(() => playbackTimeSecRef.current, [])
   const [filter, setFilter] = useState<'all' | 'receive' | 'send' | 'favorites'>('all')
   const favoritesOnly = filter === 'favorites'
   const [savingFavorite, setSavingFavorite] = useState(false)
@@ -187,7 +183,7 @@ export const RecordingsPage: React.FC = () => {
     if (!playerRef.current) {
       const p = new RecordingPlayer()
       p.setCallbacks({
-        onTimeMs: (ms) => setCurrentTime(ms / 1000),
+        onTimeMs: (ms) => publishPlaybackTime(ms / 1000),
         onDurationMs: (ms) => setDuration(ms / 1000),
         onPlayingChange: (playing) => {
           setIsPlaying(playing)
@@ -198,13 +194,13 @@ export const RecordingsPage: React.FC = () => {
         },
         onEnded: () => {
           setIsPlaying(false)
-          setCurrentTime(0)
+          publishPlaybackTime(0, true)
         },
       })
       playerRef.current = p
     }
     return playerRef.current
-  }, [])
+  }, [publishPlaybackTime])
 
   const hardStop = useCallback(() => {
     requestIdRef.current += 1
@@ -214,10 +210,10 @@ export const RecordingsPage: React.FC = () => {
     activeRecordingRef.current = null
     setIsPlaying(false)
     setIsBuffering(false)
-    setCurrentTime(0)
+    publishPlaybackTime(0, true)
     setDuration(0)
     setPeaks([])
-  }, [])
+  }, [publishPlaybackTime])
 
   useEffect(() => {
     getPlayer()
@@ -328,7 +324,7 @@ export const RecordingsPage: React.FC = () => {
     activeIdRef.current = filename
     setIsPlaying(false)
     setIsBuffering(true)
-    setCurrentTime(0)
+    publishPlaybackTime(0, true)
     const listed = recordings.find((r) => r.filename === filename)
     if (listed) activeRecordingRef.current = listed
     setDuration(listed?.duration || 0)
@@ -336,8 +332,11 @@ export const RecordingsPage: React.FC = () => {
     setPeaks(cached && cached.length ? cached : syntheticPeaks(filename))
 
     try {
-      const result = await player.load(filename, { autoplay: true })
-      if (reqId !== requestIdRef.current) return
+      const result = await player.load(filename, {
+        autoplay: true,
+        includeRaw: !peaksCacheRef.current.has(filename),
+      })
+      if (result.aborted || reqId !== requestIdRef.current) return
       if (result.durationSec > 0) setDuration(result.durationSec)
       const raw = result.rawBuf || player.getLastRawBuffer()
       if (raw && !peaksCacheRef.current.has(filename)) {
@@ -379,7 +378,7 @@ export const RecordingsPage: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const seek = (ratio: number) => {
+  const seek = useCallback((ratio: number) => {
     const player = playerRef.current
     if (!player || !player.currentFilename) return
     const dur = player.getDurationSec()
@@ -387,11 +386,15 @@ export const RecordingsPage: React.FC = () => {
     const next = Math.max(0, Math.min(dur, ratio * dur))
     const playing = player.isPlaying()
     void player.seekMs(next * 1000, { play: playing }).then(() => {
-      setCurrentTime(next)
+      publishPlaybackTime(next, true)
     }).catch(() => {
-      setCurrentTime(next)
+      publishPlaybackTime(next, true)
     })
-  }
+  }, [publishPlaybackTime])
+
+  const toggleStickyPlay = useCallback((filename: string) => {
+    void playFileRef.current(filename)
+  }, [])
 
   const handleDelete = async (filename: string) => {
     const ok = await confirm({
@@ -664,8 +667,6 @@ export const RecordingsPage: React.FC = () => {
       || (activeRecordingRef.current?.filename === activeId ? activeRecordingRef.current : null),
     [recordings, activeId],
   )
-
-  const prog = duration > 0 ? currentTime / duration : 0
 
   if (loading) {
     return (
@@ -1013,66 +1014,20 @@ export const RecordingsPage: React.FC = () => {
 
       {/* Floating dock — high contrast, fixed to viewport bottom */}
       {activeRec && (
-        <div className={`rec-sticky-player ${isSendType(activeRec.recording_type) ? 'is-send' : ''}`}>
-          <button
-            type="button"
-            className="rec-cover rec-cover--sm"
-            onClick={() => void playFile(activeRec.filename)}
-            aria-label={isPlaying ? t('recordings.pause', 'Pause') : t('recordings.play', 'Play')}
-          >
-            <span className="rec-cover-glyph">
-              {isBuffering ? <LoaderIcon size={14} /> : isPlaying ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
-            </span>
-          </button>
-          <div className="rec-sticky-mid">
-            <div className="rec-sticky-label">
-              {isBuffering
-                ? t('recordings.loading_play', 'Loading…')
-                : isPlaying
-                  ? t('recordings.now_playing', 'Now playing')
-                  : t('recordings.paused', 'Paused')}
-            </div>
-            <div className="rec-sticky-title">{titleFor(activeRec)}</div>
-            <div className="rec-sticky-progress">
-              <span>{formatClock(currentTime)}</span>
-              <div
-                className="rec-wave"
-                role="slider"
-                tabIndex={0}
-                aria-label={t('recordings.seek', 'Seek')}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(Math.max(0, Math.min(1, prog)) * 100)}
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect()
-                  seek((e.clientX - rect.left) / Math.max(1, rect.width))
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowRight') seek(Math.min(1, prog + 0.03))
-                  if (e.key === 'ArrowLeft') seek(Math.max(0, prog - 0.03))
-                }}
-              >
-                <div className="rec-wave-bars" aria-hidden>
-                  {(peaks.length ? peaks : syntheticPeaks(activeRec.filename)).map((p, i) => {
-                    const played = i / Math.max(1, (peaks.length || 72) - 1) <= prog
-                    return (
-                      <i
-                        key={i}
-                        className={played ? 'is-played' : ''}
-                        style={{ height: `${Math.round(18 + p * 82)}%` }}
-                      />
-                    )
-                  })}
-                </div>
-                <div className="rec-wave-playhead" style={{ left: `${Math.max(0, Math.min(100, prog * 100))}%` }} />
-              </div>
-              <span>{formatClock(duration || activeRec.duration)}</span>
-            </div>
-          </div>
-          <button type="button" className="rec-sticky-stop" onClick={hardStop}>
-            {t('recordings.stop', 'Stop')}
-          </button>
-        </div>
+        <RecordingStickyPlayer
+          activeRec={activeRec}
+          title={titleFor(activeRec)}
+          isSend={isSendType(activeRec.recording_type)}
+          isPlaying={isPlaying}
+          isBuffering={isBuffering}
+          duration={duration}
+          peaks={peaks}
+          subscribeTime={subscribePlaybackTime}
+          getTimeSec={getPlaybackTimeSec}
+          onTogglePlay={toggleStickyPlay}
+          onSeek={seek}
+          onStop={hardStop}
+        />
       )}
     </div>
   )

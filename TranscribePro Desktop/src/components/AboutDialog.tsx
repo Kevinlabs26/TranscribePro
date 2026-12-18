@@ -159,6 +159,16 @@ export const AboutDialog: React.FC<Props> = ({ open, onClose, onOpenSettings }) 
           >
             {t('about.open_diagnostics', 'Diagnostics')}
           </button>
+          <button
+            type="button"
+            className="app-modal-btn"
+            onClick={() => {
+              onClose()
+              window.dispatchEvent(new Event('usage-notice-open'))
+            }}
+          >
+            {t('about.open_usage_notice', 'Usage Notice')}
+          </button>
           <button type="button" className="app-modal-btn app-modal-btn--primary" onClick={onClose}>
             {t('common.confirm', 'OK')}
           </button>

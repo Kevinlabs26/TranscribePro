@@ -25,11 +25,13 @@ def normalize_receive_source_text(source_text: str, source_lang: str) -> str:
 
 
 def build_gemini_glossary_prompt(source_lang: str, target_lang: str) -> str:
-    """Format active glossary terms for the Gemini Live system instruction."""
+    """Format active glossary terms (newest-first, expanded Live budget) for Gemini Live."""
+    from core.gemini_glossary_guard import format_live_glossary_prompt
     from core.glossary import glossary_manager
 
-    terms = glossary_manager.get_terms(source_lang, target_lang)
-    return glossary_manager.format_prompt(terms)
+    # Iterate forward/bidirectional matches in reverse addition order so newly added terms take priority.
+    terms = list(glossary_manager._language_terms(source_lang, target_lang))
+    return format_live_glossary_prompt(list(reversed(terms)))
 
 
 def create_gemini_capture(

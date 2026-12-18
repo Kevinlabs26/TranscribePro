@@ -248,7 +248,10 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
                           if (dragState?.kind !== 'phrase' || dragState.id === id) return
                           e.preventDefault()
                           e.dataTransfer.dropEffect = 'move'
-                          setCardDropTarget({ id, pos: placeAfter ? 'after' : 'before' })
+                          const nextPos = placeAfter ? 'after' : 'before'
+                          setCardDropTarget((prev) => (
+                            prev && prev.id === id && prev.pos === nextPos ? prev : { id, pos: nextPos }
+                          ))
                         }}
                         onDropOnCard={(id, placeAfter, e) => { void handleCardDrop(id, placeAfter, e) }}
                         onDragEndCard={clearDrag}

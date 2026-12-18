@@ -30,6 +30,11 @@ from core.session_resume import resolve_resumed_session
 from core.speaker_diarization import speaker_diarizer
 import time
 from core.stats import stats_manager
+from core.privacy_guard import (
+    ReceiveChineseGuard,
+    ReceiveSilenceGuard,
+    trigger_receive_privacy_auto_stop,
+)
 
 class PipelineDirection(Enum):
     RECEIVE = "receive"
@@ -120,6 +125,9 @@ class AudioTranslationPipeline:
         self._dropped_segments: int = 0
         self._last_drop_warning_at: float = 0.0
         self._last_volume_event_at: float = 0.0
+        self._chinese_guard: ReceiveChineseGuard | None = None
+        self._silence_guard: ReceiveSilenceGuard | None = None
+        self._privacy_stop_triggered: bool = False
 
     def _set_session_identity(self):
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -157,6 +165,18 @@ class AudioTranslationPipeline:
         # Reset per-session counters so a stopped+restarted pipeline starts clean.
         self._dropped_segments = 0
         self._last_drop_warning_at = 0.0
+        self._privacy_stop_triggered = False
+        if self.direction == PipelineDirection.RECEIVE and not self.text_only:
+            self._chinese_guard = ReceiveChineseGuard(
+                enabled=bool(getattr(settings, "receive_chinese_privacy_guard", True)),
+                source_lang=self.source_lang,
+            )
+            self._silence_guard = ReceiveSilenceGuard(
+                timeout_minutes=int(getattr(settings, "receive_silence_auto_stop_minutes", 3) or 0),
+            )
+        else:
+            self._chinese_guard = None
+            self._silence_guard = None
         # Stamp scene at start so mid-session setting changes don't split metadata
         self._scene = normalize_scene(getattr(settings, "active_scene", "meeting"))
         self._set_session_identity()
@@ -427,6 +447,13 @@ class AudioTranslationPipeline:
                 "direction": self.direction.value, "code": "vad", "message": message,
             })
 
+    def _trigger_privacy_auto_stop(self, reason: str, silence_minutes: int = 0):
+        if self._privacy_stop_triggered or self._stopping:
+            return
+        self._privacy_stop_triggered = True
+        logger.info("Receive privacy auto-stop triggered (reason={})", reason)
+        trigger_receive_privacy_auto_stop(self._loop, reason, silence_minutes=silence_minutes)
+
     def _report_volume(self, data):
         """Send a lightweight input level so the console can confirm capture."""
         now = time.monotonic()
@@ -438,6 +465,15 @@ class AudioTranslationPipeline:
             return
         try:
             level = float(np.sqrt(np.mean(np.square(data))))
+            if (
+                self.direction == PipelineDirection.RECEIVE
+                and self._silence_guard is not None
+                and self._silence_guard.observe_audio_level(level, now=now)
+            ):
+                self._trigger_privacy_auto_stop(
+                    "silence_timeout",
+                    silence_minutes=max(1, int(self._silence_guard.timeout_sec // 60)),
+                )
             loop.call_soon_threadsafe(
                 translation_manager.emit,
                 "volume",
@@ -482,6 +518,12 @@ class AudioTranslationPipeline:
             return
         if self.direction == PipelineDirection.RECEIVE and has_kana_in_chinese_source(text or "", self.source_lang):
             return
+        if self.direction == PipelineDirection.RECEIVE and self._chinese_guard is not None:
+            is_cn_partial, should_stop = self._chinese_guard.observe_partial(text or "")
+            if is_cn_partial:
+                if should_stop:
+                    self._trigger_privacy_auto_stop("chinese_detected")
+                return
         if not self._partial_throttle.allow(text):
             return
         loop = self._loop
@@ -669,6 +711,14 @@ class AudioTranslationPipeline:
                     pass
                 logger.info(f"ASR output: {len(source_text)} characters")
                 if self.direction == PipelineDirection.RECEIVE:
+                    if self._silence_guard is not None:
+                        self._silence_guard.mark_activity()
+                    if self._chinese_guard is not None:
+                        is_cn, should_stop = self._chinese_guard.record_text(source_text)
+                        if is_cn:
+                            if should_stop:
+                                self._trigger_privacy_auto_stop("chinese_detected")
+                            return
                     record_receive_heard_text(source_text, translation_manager, capture=self.capture, source_lang=self.source_lang)
                 if (
                     self.direction == PipelineDirection.SEND
@@ -977,6 +1027,7 @@ class TranslationManager:
             sid = getattr(self.receive_pipeline, "_session_id", "")
             await self.receive_pipeline.stop()
             self.receive_pipeline = None
+            self.emit("status", {"direction": "receive", "status": "Stopped", "running": False})
             if sid:
                 self.finished_session_ids.append(sid)
             self._schedule_automation()

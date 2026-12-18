@@ -5,7 +5,7 @@
  * All changes synced to Python daemon via REST API
  */
 
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { AppSettings, ProviderModelType, ProviderProfile } from '../types'
@@ -42,6 +42,7 @@ const APP_TABS: { key: TabKey; labelKey: string }[] = [
   { key: 'asr', labelKey: 'settings.tab.asr' },
   { key: 'tts', labelKey: 'settings.tab.tts' },
   { key: 'subtitle', labelKey: 'settings.tab.subtitle' },
+  { key: 'privacy', labelKey: 'settings.tab.privacy' },
   { key: 'data', labelKey: 'settings.tab.data' },
   { key: 'advanced', labelKey: 'settings.tab.advanced' },
 ]
@@ -57,7 +58,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
     ? location.state.returnTo : '/'
   const [searchParams] = useSearchParams()
   const { t, setLocale } = useTranslation()
-  const [settings, setSettings] = useState<AppSettings | null>(null)
+  const [settings, setSettingsState] = useState<AppSettings | null>(null)
+  const settingsRef = useRef<AppSettings | null>(null)
+  const setSettings = useCallback((updater: React.SetStateAction<AppSettings | null>) => {
+    setSettingsState((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater
+      settingsRef.current = next
+      return next
+    })
+  }, [])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [activeTab, setActiveTab] = useState<TabKey>('general')
@@ -66,12 +75,36 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
   const [googleTtsUsage, setGoogleTtsUsage] = useState<Awaited<ReturnType<typeof api.getGoogleTtsUsage>> | null>(null)
   const [previewBusy, setPreviewBusy] = useState(false)
   const stopTtsPreview = useRef<(() => void) | null>(null)
+  const messageTimerRef = useRef<number | null>(null)
+  const debounceTimersRef = useRef<Map<string, number>>(new Map())
   const [message, setMessageText] = useState('')
   const [messageKind, setMessageKind] = useState<'info' | 'success' | 'error'>('info')
   const setMessage = (text: string, kind: 'info' | 'success' | 'error' = 'info') => {
+    if (!text && messageTimerRef.current !== null) {
+      window.clearTimeout(messageTimerRef.current)
+      messageTimerRef.current = null
+    }
     setMessageText(text)
     setMessageKind(kind)
   }
+  const scheduleClearMessage = useCallback((delayMs: number) => {
+    if (messageTimerRef.current !== null) {
+      window.clearTimeout(messageTimerRef.current)
+    }
+    messageTimerRef.current = window.setTimeout(() => {
+      messageTimerRef.current = null
+      setMessageText('')
+    }, delayMs)
+  }, [])
+  useEffect(() => () => {
+    if (messageTimerRef.current !== null) {
+      window.clearTimeout(messageTimerRef.current)
+    }
+    for (const timer of debounceTimersRef.current.values()) {
+      window.clearTimeout(timer)
+    }
+    debounceTimersRef.current.clear()
+  }, [])
   // Local button-level state for the "Save profile" button. The user
   // explicitly asked to keep all feedback in the button itself — no
   // toasts, no inline page banner.
@@ -230,7 +263,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       toast(msg, 'error')
     }
     setDiagBusy(false)
-    setTimeout(() => setMessage(''), 4000)
+    scheduleClearMessage(4000)
   }
 
   const downloadDiagnostics = async () => {
@@ -252,7 +285,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       toast(msg, 'error')
     }
     setDiagBusy(false)
-    setTimeout(() => setMessage(''), 4000)
+    scheduleClearMessage(4000)
   }
 
   const openLogsFolder = async () => {
@@ -287,6 +320,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
     } catch (err: any) {
       toast(err?.message || t('settings.advanced.logs_open_failed', 'Could not open logs folder'), 'error')
     }
+  }
+
+  const handleToggleChinesePrivacyGuard = async (nextEnabled: boolean) => {
+    if (nextEnabled) {
+      update('receive_chinese_privacy_guard', true)
+      return
+    }
+    const ok = await confirm({
+      title: t('settings.privacy.disable_chinese_guard_title', 'Disable Chinese privacy guard?'),
+      message: t(
+        'settings.privacy.disable_chinese_guard_confirm',
+        'If turned off, forgetting to stop listening after a foreign-language meeting will allow subsequent internal meetings, internal training, or Chinese conversations to be captured and uploaded to cloud servers (Free Tier data may be used for model training).\n\nBy continuing, you acknowledge this risk and assume full personal responsibility for any resulting data leak or consequences.',
+      ),
+      danger: true,
+      confirmLabel: t('settings.privacy.disable_chinese_guard_btn', 'I understand the risk, disable'),
+    })
+    if (ok) update('receive_chinese_privacy_guard', false)
   }
 
   const clearLocalData = async () => {
@@ -335,7 +385,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       toast(msg, 'error')
     }
     setDiagBusy(false)
-    setTimeout(() => setMessage(''), 5000)
+    scheduleClearMessage(5000)
   }
 
   const applyHotkeysFromSettings = (s: AppSettings) => {
@@ -385,41 +435,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
     if (bindings.length) void window.electronAPI.updateHotkeyBindings(bindings)
   }
 
-  const update = async <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
-    if (!settings) return
+  const updateBatch = async (patch: Partial<AppSettings>) => {
+    if (!settingsRef.current) return
     const leavingOfflineMode =
-      (key === 'mt_engine' && value === 'auto')
-      || (key === 'live_speech_mode' && value === 'gemini_live')
-      || (key === 'asr_engine' && value === 'custom_openai')
-      || (key === 'tts_engine' && (value === 'openai' || value === 'google'))
-    const next = {
-      ...settings,
-      [key]: value,
-      ...(leavingOfflineMode ? { offline_mode: false } : {}),
-    }
-    // Offline mode pins local engines in the UI immediately.
-    if (key === 'offline_mode' && value === true) {
-      next.asr_engine = 'local'
-      next.mt_engine = 'local_ollama'
-      next.tts_engine = 'local'
-      next.live_speech_mode = 'pipeline'
-    }
-    setSettings(next)
-    setSaving(true)
-    try {
-      const payload: Partial<AppSettings> =
-        key === 'offline_mode' && value === true
+      patch.mt_engine === 'auto'
+      || patch.live_speech_mode === 'gemini_live'
+      || patch.asr_engine === 'custom_openai'
+      || patch.tts_engine === 'openai'
+      || patch.tts_engine === 'google'
+    const enteringOfflineMode = patch.offline_mode === true
+    let mergedNext: AppSettings | null = null
+    setSettings((prev) => {
+      if (!prev) return prev
+      const next: AppSettings = {
+        ...prev,
+        ...patch,
+        ...(leavingOfflineMode ? { offline_mode: false } : {}),
+        ...(enteringOfflineMode
           ? {
-              offline_mode: true,
               asr_engine: 'local',
               mt_engine: 'local_ollama',
               tts_engine: 'local',
+              live_speech_mode: 'pipeline',
             }
-          : leavingOfflineMode
-            ? { [key]: value, offline_mode: false }
-            : { [key]: value }
+          : {}),
+      }
+      mergedNext = next
+      return next
+    })
+    setSaving(true)
+    try {
+      const payload: Partial<AppSettings> = enteringOfflineMode
+        ? {
+            ...patch,
+            offline_mode: true,
+            asr_engine: 'local',
+            mt_engine: 'local_ollama',
+            tts_engine: 'local',
+          }
+        : leavingOfflineMode
+          ? { ...patch, offline_mode: false }
+          : { ...patch }
       const res = await api.updateSettings(payload as any)
-      // Server may echo pinned offline engines.
       if (res && typeof res === 'object') {
         const echoed = res as Partial<AppSettings>
         if (echoed.asr_engine || echoed.mt_engine || echoed.tts_engine || typeof echoed.offline_mode === 'boolean') {
@@ -427,39 +484,40 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
         }
       }
       setMessage(t('settings.saved', 'Saved'), 'success')
-      if (key === 'sidebar_show_labels') {
-        window.dispatchEvent(new CustomEvent('sidebar-labels-change', { detail: value }))
+      if ('sidebar_show_labels' in patch) {
+        window.dispatchEvent(new CustomEvent('sidebar-labels-change', { detail: patch.sidebar_show_labels }))
       }
-      if (key === 'asr_live_captions') {
-        // Apply the change to the running pipeline without a restart.
-        // App.tsx listens for this event and forwards it as a WS command.
-        window.dispatchEvent(new CustomEvent('live-captions-toggle', { detail: !!value }))
+      if ('background_recording_indicator' in patch) {
+        window.dispatchEvent(new CustomEvent('recording-indicator-change', { detail: Boolean(patch.background_recording_indicator) }))
       }
-      if (key === 'app_language') {
+      if ('asr_live_captions' in patch) {
+        window.dispatchEvent(new CustomEvent('live-captions-toggle', { detail: !!patch.asr_live_captions }))
+      }
+      if ('app_language' in patch) {
         const allowed = ['zh', 'en', 'ja', 'ko', 'fr', 'es']
-        if (allowed.includes(value as string)) {
-          setLocale(value as any)
+        if (allowed.includes(String(patch.app_language || ''))) {
+          setLocale(patch.app_language as any)
           setMessage('')
         }
       }
-      // Forward the slim set of settings the floating subtitle window
-      // cares about. App.tsx relays it to the child window via IPC.
       const subtitleKeys: (keyof AppSettings)[] = [
         'subtitle_mode',
         'subtitle_floating_font_size',
         'subtitle_color',
         'subtitle_opacity',
       ]
-      if (subtitleKeys.includes(key as any)) {
-        window.dispatchEvent(
-          new CustomEvent('subtitle-settings-change', { detail: { [key]: value } })
-        )
+      const subtitlePatch: Record<string, unknown> = {}
+      for (const sk of subtitleKeys) {
+        if (sk in patch) subtitlePatch[sk] = patch[sk]
       }
-      if (key === 'app_theme') {
-        applyTheme(value as 'dark' | 'light' | 'system')
+      if (Object.keys(subtitlePatch).length > 0) {
+        window.dispatchEvent(new CustomEvent('subtitle-settings-change', { detail: subtitlePatch }))
       }
-      if (String(key).startsWith('hotkey_')) {
-        applyHotkeysFromSettings({ ...next, ...(res as any) })
+      if ('app_theme' in patch && patch.app_theme) {
+        applyTheme(patch.app_theme as 'dark' | 'light' | 'system')
+      }
+      if (Object.keys(patch).some((k) => k.startsWith('hotkey_')) && mergedNext) {
+        applyHotkeysFromSettings({ ...(mergedNext as AppSettings), ...(res as any) })
       }
     } catch (exc: any) {
       const detail = String(exc?.message || '').trim()
@@ -469,11 +527,38 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       setMessage(msg, 'error')
     }
     setSaving(false)
-    setTimeout(() => setMessage(''), 2000)
+    scheduleClearMessage(2000)
+  }
+
+  const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
+    const existingTimer = debounceTimersRef.current.get(String(key))
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer)
+      debounceTimersRef.current.delete(String(key))
+    }
+    return updateBatch({ [key]: value } as Partial<AppSettings>)
+  }
+
+  const updateDebounced = <K extends keyof AppSettings>(
+    key: K,
+    value: AppSettings[K],
+    delayMs = 280,
+  ) => {
+    setSettings((prev) => (prev ? { ...prev, [key]: value } : prev))
+    const keyStr = String(key)
+    const prevTimer = debounceTimersRef.current.get(keyStr)
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer)
+    }
+    const timer = window.setTimeout(() => {
+      debounceTimersRef.current.delete(keyStr)
+      void updateBatch({ [key]: value } as Partial<AppSettings>)
+    }, delayMs)
+    debounceTimersRef.current.set(keyStr, timer)
   }
 
   const updateLocal = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
-    if (settings) setSettings({ ...settings, [key]: value })
+    setSettings((prev) => (prev ? { ...prev, [key]: value } : prev))
   }
 
   const updateTextProvider = async (value: string) => {
@@ -501,7 +586,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       setMessage(msg, 'error')
     }
     setSaving(false)
-    setTimeout(() => setMessage(''), 2000)
+    scheduleClearMessage(2000)
   }
 
   /** TTS preview: synthesize and play audio */
@@ -623,7 +708,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       setMessage(t('settings.save_failed', 'Save failed'))
     }
     setSaving(false)
-    setTimeout(() => setMessage(''), 3000)
+    scheduleClearMessage(3000)
   }
 
   // Mark the profile section as having unsaved edits AND reset the
@@ -929,25 +1014,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
             <label className="srow">
               <span className="slabel">{t('settings.advanced.hotkey_receive', 'Toggle receive')}</span>
               <input type="text" value={settings.hotkey_toggle_receive ?? 'ctrl+shift+r'}
-                onChange={(e) => update('hotkey_toggle_receive', e.target.value)}
+                onChange={(e) => updateDebounced('hotkey_toggle_receive', e.target.value)}
                 style={{ width: 160, fontFamily: 'monospace', fontSize: 12 }} />
             </label>
             <label className="srow">
               <span className="slabel">{t('settings.advanced.hotkey_send', 'Toggle send')}</span>
               <input type="text" value={settings.hotkey_toggle_send ?? 'ctrl+shift+s'}
-                onChange={(e) => update('hotkey_toggle_send', e.target.value)}
+                onChange={(e) => updateDebounced('hotkey_toggle_send', e.target.value)}
                 style={{ width: 160, fontFamily: 'monospace', fontSize: 12 }} />
             </label>
             <label className="srow">
               <span className="slabel">{t('settings.advanced.hotkey_subtitle', 'Toggle subtitles')}</span>
               <input type="text" value={settings.hotkey_toggle_subtitle ?? 'ctrl+shift+t'}
-                onChange={(e) => update('hotkey_toggle_subtitle', e.target.value)}
+                onChange={(e) => updateDebounced('hotkey_toggle_subtitle', e.target.value)}
                 style={{ width: 160, fontFamily: 'monospace', fontSize: 12 }} />
             </label>
             <label className="srow">
               <span className="slabel">{t('settings.advanced.hotkey_all', 'Toggle all')}</span>
               <input type="text" value={settings.hotkey_toggle_all ?? 'ctrl+shift+space'}
-                onChange={(e) => update('hotkey_toggle_all', e.target.value)}
+                onChange={(e) => updateDebounced('hotkey_toggle_all', e.target.value)}
                 style={{ width: 160, fontFamily: 'monospace', fontSize: 12 }} />
             </label>
             <p className="s-hint">{t('settings.advanced.hotkey_hint', 'Hotkeys apply immediately after saving (no restart).')}</p>
@@ -1374,8 +1459,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                     value={settings.asr_provider_profile || settings.text_provider_profile || ''}
                     onChange={(e) => {
                       const profile = (settings.provider_profiles || []).find((item) => item.id === e.target.value)
-                      update('asr_provider_profile', e.target.value)
-                      update('asr_model_id', profile?.models?.find((model) => model.type === 'asr')?.id || '')
+                      void updateBatch({
+                        asr_provider_profile: e.target.value,
+                        asr_model_id: profile?.models?.find((model) => model.type === 'asr')?.id || '',
+                      })
                     }}
                   >
                     {(settings.provider_profiles || []).length === 0 && (
@@ -1456,7 +1543,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               <span className="slabel">{t('settings.general.vad_duration', 'VAD silence duration')}</span>
               <div className="srow-input-group">
                 <input type="range" min={0.2} max={3} step={0.1} value={settings.vad_silence_duration ?? 0.8}
-                  onChange={(e) => update('vad_silence_duration', parseFloat(e.target.value))} />
+                  onChange={(e) => updateDebounced('vad_silence_duration', parseFloat(e.target.value))} />
                 <span className="srow-value">{settings.vad_silence_duration ?? 0.8}s</span>
               </div>
             </label>
@@ -1509,7 +1596,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                   step={0.05}
                   value={settings.speaker_similarity_threshold ?? 0.6}
                   disabled={!settings.speaker_diarization_enabled}
-                  onChange={(e) => update('speaker_similarity_threshold', parseFloat(e.target.value))}
+                  onChange={(e) => updateDebounced('speaker_similarity_threshold', parseFloat(e.target.value))}
                 />
                 <span className="srow-value">{(settings.speaker_similarity_threshold ?? 0.6).toFixed(2)}</span>
               </div>
@@ -1546,7 +1633,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                   <input type="text" value={settings.ollama_model || 'gemma2:9b'}
                     onChange={(e) => {
                       setOllamaStatus(null)
-                      update('ollama_model', e.target.value)
+                      updateDebounced('ollama_model', e.target.value)
                     }}
                     placeholder="gemma2:9b" />
                 </label>
@@ -1570,7 +1657,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                   <label className="srow">
                     <span className="slabel">{t('settings.mt.ollama_url', 'Local server URL')}</span>
                     <input type="text" value={settings.ollama_base_url || 'http://localhost:11434'}
-                      onChange={(e) => update('ollama_base_url', e.target.value)}
+                      onChange={(e) => updateDebounced('ollama_base_url', e.target.value)}
                       placeholder="http://localhost:11434" />
                   </label>
                 )}
@@ -1749,8 +1836,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                 <span className="slabel">{t('settings.tts.profile', 'TTS profile')}</span>
                 <select value={settings.tts_provider_profile || settings.provider_profiles?.[0]?.id || ''} onChange={(e) => {
                   const profile = (settings.provider_profiles || []).find((item) => item.id === e.target.value)
-                  update('tts_provider_profile', e.target.value)
-                  update('tts_model_id', profile?.models?.find((model) => model.type === 'tts' && !isLiveSpeechModel(model.name))?.id || '')
+                  void updateBatch({
+                    tts_provider_profile: e.target.value,
+                    tts_model_id: profile?.models?.find((model) => model.type === 'tts' && !isLiveSpeechModel(model.name))?.id || '',
+                  })
                 }}>
                   {(settings.provider_profiles || []).length === 0 && (
                     <option value="">{t('settings.api.empty_title', 'Add a provider first')}</option>
@@ -1781,7 +1870,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               <label className="srow">
                 <span className="slabel">{t('settings.tts.voice', 'TTS Voice')}</span>
                 <input type="text" list="openai-tts-voices" value={settings.tts_openai_voice ?? 'alloy'}
-                  onChange={(e) => update('tts_openai_voice', e.target.value)}
+                  onChange={(e) => updateDebounced('tts_openai_voice', e.target.value)}
                   placeholder="alloy" />
                 <datalist id="openai-tts-voices">
                   {['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'].map((voiceName) => (
@@ -1794,7 +1883,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                 <input
                   type="text"
                   value={settings.tts_openai_instructions ?? ''}
-                  onChange={(e) => update('tts_openai_instructions', e.target.value)}
+                  onChange={(e) => updateDebounced('tts_openai_instructions', e.target.value)}
                   placeholder={t('settings.tts.openai_instructions_placeholder', 'Optional for gpt-4o-mini-tts, e.g. Calm, natural interpreter tone')}
                 />
               </label>
@@ -1831,7 +1920,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               <span className="slabel">{t('settings.subtitle.panel_fs', 'Panel font size')}</span>
               <div className="srow-input-group">
                 <input type="range" min={9} max={24} step={1} value={settings.subtitle_panel_font_size ?? 11}
-                  onChange={(e) => update('subtitle_panel_font_size', parseInt(e.target.value))} />
+                  onChange={(e) => updateDebounced('subtitle_panel_font_size', parseInt(e.target.value))} />
                 <span className="srow-value">{settings.subtitle_panel_font_size ?? 11}px</span>
               </div>
             </label>
@@ -1839,7 +1928,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               <span className="slabel">{t('settings.subtitle.float_fs', 'Floating window font size')}</span>
               <div className="srow-input-group">
                 <input type="range" min={12} max={48} step={1} value={settings.subtitle_floating_font_size ?? 18}
-                  onChange={(e) => update('subtitle_floating_font_size', parseInt(e.target.value))} />
+                  onChange={(e) => updateDebounced('subtitle_floating_font_size', parseInt(e.target.value))} />
                 <span className="srow-value">{settings.subtitle_floating_font_size ?? 18}px</span>
               </div>
             </label>
@@ -1847,7 +1936,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               <span className="slabel">{t('settings.subtitle.opacity', 'Background opacity')}</span>
               <div className="srow-input-group">
                 <input type="range" min={0.1} max={1} step={0.05} value={settings.subtitle_opacity ?? 0.8}
-                  onChange={(e) => update('subtitle_opacity', parseFloat(e.target.value))} />
+                  onChange={(e) => updateDebounced('subtitle_opacity', parseFloat(e.target.value))} />
                 <span className="srow-value">{Math.round((settings.subtitle_opacity ?? 0.8) * 100)}%</span>
               </div>
             </label>
@@ -1879,19 +1968,86 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
           </div>
         )
 
+      case 'privacy':
+        return (
+          <div className="s-group s-group--stack">
+            <SettingsSection title={t('settings.privacy.title', 'Privacy guard')}>
+            <label className="srow">
+              <span className="slabel">{t('settings.privacy.chinese_guard', 'Auto-stop listening when Chinese speech is detected')}</span>
+              <input
+                type="checkbox"
+                checked={settings.receive_chinese_privacy_guard ?? true}
+                onChange={(e) => { void handleToggleChinesePrivacyGuard(e.target.checked) }}
+              />
+            </label>
+            <p className="s-hint">
+              {t(
+                'settings.privacy.chinese_guard_hint',
+                'Prevents internal Chinese meetings from being recorded or uploaded if you forget to turn off listening. Active only when Receive source language is not Chinese; does not affect Send mode or manual Chinese listening.',
+              )}
+            </p>
+            <label className="srow">
+              <span className="slabel">{t('settings.privacy.silence_auto_stop', 'Auto-stop listening after continuous silence')}</span>
+              <div className="srow-input-group">
+                <select
+                  value={String(settings.receive_silence_auto_stop_minutes ?? 3)}
+                  onChange={(e) => update('receive_silence_auto_stop_minutes', parseInt(e.target.value, 10) || 0)}
+                >
+                  <option value="0">{t('settings.privacy.silence_off', 'Off')}</option>
+                  <option value="3">{t('settings.privacy.silence_n_min', '{n} min', { n: 3 })}</option>
+                  <option value="5">{t('settings.privacy.silence_n_min', '{n} min', { n: 5 })}</option>
+                  <option value="10">{t('settings.privacy.silence_n_min', '{n} min', { n: 10 })}</option>
+                  <option value="15">{t('settings.privacy.silence_n_min', '{n} min', { n: 15 })}</option>
+                </select>
+              </div>
+            </label>
+            <p className="s-hint">
+              {t(
+                'settings.privacy.silence_auto_stop_hint',
+                'Stops listening automatically if no audio is detected for the chosen duration, with a non-intrusive system notification.',
+              )}
+            </p>
+            <label className="srow">
+              <span className="slabel">{t('settings.privacy.bg_indicator', 'Show floating recording reminder when in background')}</span>
+              <input
+                type="checkbox"
+                checked={settings.background_recording_indicator ?? true}
+                onChange={(e) => update('background_recording_indicator', e.target.checked)}
+              />
+            </label>
+            <p className="s-hint">
+              {t(
+                'settings.privacy.bg_indicator_hint',
+                'Displays a tiny draggable pill at the center of the screen when live capture is running behind other windows (hidden automatically during screen sharing).',
+              )}
+            </p>
+            <div className="srow">
+              <span className="slabel">{t('about.open_usage_notice', 'Usage Notice')}</span>
+              <button
+                type="button"
+                className="s-btn"
+                onClick={() => window.dispatchEvent(new Event('usage-notice-open'))}
+              >
+                {t('about.open_usage_notice', 'Usage Notice')}
+              </button>
+            </div>
+            </SettingsSection>
+          </div>
+        )
+
       case 'data':
         return (
           <div className="s-group s-group--stack">
             <SettingsSection title={t('settings.data.recordings_title', 'Recording storage')}>
             <label className="srow">
               <span className="slabel">{t('settings.general.auto_record', 'Auto-record')}</span>
-              <input type="checkbox" checked={settings.auto_record ?? true} onChange={(e) => update('auto_record', e.target.checked)} />
+              <input type="checkbox" checked={settings.auto_record ?? false} onChange={(e) => update('auto_record', e.target.checked)} />
             </label>
             <label className="srow">
               <span className="slabel">{t('settings.general.recordings_retention', 'Keep recordings (days)')}</span>
               <div className="srow-input-group">
                 <select
-                  value={String(settings.recordings_retention_days ?? 0)}
+                  value={String(settings.recordings_retention_days ?? 7)}
                   onChange={(e) => update('recordings_retention_days', parseInt(e.target.value, 10) || 0)}
                 >
                   <option value="0">{t('settings.general.recordings_retention_forever', 'Forever')}</option>
@@ -1943,7 +2099,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                 <div className="srow-input-group">
                   <input
                     value={settings.automation_export_dir ?? ''}
-                    onChange={(e) => update('automation_export_dir', e.target.value)}
+                    onChange={(e) => updateDebounced('automation_export_dir', e.target.value)}
                     placeholder="D:\\TranscribePro\\exports"
                   />
                 </div>
@@ -1953,7 +2109,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                 <div className="srow-input-group">
                   <input
                     value={settings.automation_webhook_url ?? ''}
-                    onChange={(e) => update('automation_webhook_url', e.target.value)}
+                    onChange={(e) => updateDebounced('automation_webhook_url', e.target.value)}
                     placeholder="https://example.com/hook"
                   />
                 </div>
@@ -2174,6 +2330,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
             {activeTab === 'mt' && t('settings.lead.mt', 'How text is translated between languages.')}
             {activeTab === 'tts' && t('settings.lead.tts', 'How translated speech is spoken back.')}
             {activeTab === 'subtitle' && t('settings.lead.subtitle', 'Fonts, colors, layout and floating subtitles.')}
+            {activeTab === 'privacy' && t('settings.lead.privacy', 'Chinese speech auto-stop, silence auto-stop, background recording reminder, and usage notice.')}
             {activeTab === 'data' && t('settings.lead.data', 'Recording storage, retention and post-session actions.')}
             {activeTab === 'advanced' && t('settings.lead.advanced', 'Software updates, diagnostics and onboarding.')}
           </p>

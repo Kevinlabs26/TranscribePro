@@ -31,7 +31,7 @@ interface GlossaryTermRowProps {
   onToggleBidirectional: (term: GlossaryTerm, index: number) => void
 }
 
-export const GlossaryTermRow: React.FC<GlossaryTermRowProps> = ({
+export const GlossaryTermRow: React.FC<GlossaryTermRowProps> = React.memo(({
   term,
   realIdx,
   isEditing,
@@ -127,4 +127,4 @@ export const GlossaryTermRow: React.FC<GlossaryTermRowProps> = ({
       )}
     </div>
   )
-}
+})

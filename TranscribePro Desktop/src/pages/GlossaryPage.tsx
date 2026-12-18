@@ -4,7 +4,8 @@
  * CRUD glossary management, supports csv/txt/json import & export
  */
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef, useDeferredValue } from 'react'
+import { VariableSizeList, type ListChildComponentProps } from 'react-window'
 import { api } from '../api/client'
 import { SearchEmptyIcon, SearchIcon, CloseIcon, BookEmptyIcon } from '../components/Icons'
 import { GlossaryBatchBar } from '../components/GlossaryBatchBar'
@@ -15,21 +16,103 @@ import { useTranslation } from '../i18n'
 import { languageOptions } from '../shared/constants'
 import { useFeedback } from '../components/AppFeedback'
 
+const EMPTY_EDIT_FORM: GlossaryTerm = { source: '', target: '', bidirectional: false }
+const VIRTUALIZE_THRESHOLD = 60
+const NORMAL_ROW_HEIGHT = 56
+const EDIT_ROW_HEIGHT = 104
+
+interface FilteredGlossaryItem {
+  term: GlossaryTerm
+  realIdx: number
+}
+
+interface VirtualGlossaryRowData {
+  items: FilteredGlossaryItem[]
+  editingIndex: number | null
+  editForm: GlossaryTerm
+  selectedIndices: Set<number>
+  langOptions: { code: string; label: string }[]
+  t: (key: string, fallback?: string) => string
+  onToggleSelect: (index: number) => void
+  onChangeEditForm: (next: GlossaryTerm) => void
+  onSaveEdit: (index: number) => void
+  onCancelEdit: () => void
+  onStartEdit: (term: GlossaryTerm, index: number) => void
+  onDelete: (index: number) => void
+  onToggleBidirectional: (term: GlossaryTerm, index: number) => void
+}
+
+const VirtualGlossaryRow: React.FC<ListChildComponentProps<VirtualGlossaryRowData>> = ({
+  index,
+  style,
+  data,
+}) => {
+  const { term, realIdx } = data.items[index]
+  const isEditing = data.editingIndex === realIdx
+  return (
+    <div style={{ ...style, paddingBottom: 10 }}>
+      <GlossaryTermRow
+        term={term}
+        realIdx={realIdx}
+        isEditing={isEditing}
+        editForm={isEditing ? data.editForm : EMPTY_EDIT_FORM}
+        selected={data.selectedIndices.has(realIdx)}
+        langOptions={data.langOptions}
+        t={data.t}
+        onToggleSelect={data.onToggleSelect}
+        onChangeEditForm={data.onChangeEditForm}
+        onSaveEdit={data.onSaveEdit}
+        onCancelEdit={data.onCancelEdit}
+        onStartEdit={data.onStartEdit}
+        onDelete={data.onDelete}
+        onToggleBidirectional={data.onToggleBidirectional}
+      />
+    </div>
+  )
+}
+
 export const GlossaryPage: React.FC = () => {
   const { t } = useTranslation()
   const { toast, confirm } = useFeedback()
-  const LANG_OPTIONS = languageOptions(t, { includeAuto: false, includeGeneral: true })
+  const LANG_OPTIONS = useMemo(() => languageOptions(t, { includeAuto: false, includeGeneral: true }), [t])
   const [terms, setTerms] = useState<GlossaryTerm[]>([])
   const [loading, setLoading] = useState(true)
+  const virtualListRef = useRef<VariableSizeList<VirtualGlossaryRowData> | null>(null)
+  const [listHeight, setListHeight] = useState(() => (
+    typeof window !== 'undefined' ? Math.max(360, window.innerHeight - 280) : 520
+  ))
+  useEffect(() => {
+    const onResize = () => setListHeight(Math.max(360, window.innerHeight - 280))
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
   const [search, setSearch] = useState('')
+  const deferredSearch = useDeferredValue(search)
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
-  const [editForm, setEditForm] = useState<GlossaryTerm>({ source: '', target: '', bidirectional: false })
+  const [editForm, setEditForm] = useState<GlossaryTerm>(EMPTY_EDIT_FORM)
+  const editFormRef = useRef(editForm)
+  editFormRef.current = editForm
   const [newForm, setNewForm] = useState<GlossaryTerm>({
     source: '', target: '', sourceLang: '', targetLang: '', bidirectional: true,
   })
   const [importBidirectional, setImportBidirectional] = useState(true)
   const [showAdd, setShowAdd] = useState(false)
   const [message, setMessage] = useState('')
+  const messageTimerRef = useRef<number | null>(null)
+  const scheduleClearMessage = useCallback((delayMs: number) => {
+    if (messageTimerRef.current !== null) {
+      window.clearTimeout(messageTimerRef.current)
+    }
+    messageTimerRef.current = window.setTimeout(() => {
+      messageTimerRef.current = null
+      setMessage('')
+    }, delayMs)
+  }, [])
+  useEffect(() => () => {
+    if (messageTimerRef.current !== null) {
+      window.clearTimeout(messageTimerRef.current)
+    }
+  }, [])
   // Track whether the inline banner is showing a success or a failure,
   // so the colour reflects reality (the old code painted every message
   // green, including errors, which made "Add error: ..." look like a
@@ -51,34 +134,47 @@ export const GlossaryPage: React.FC = () => {
 
   useEffect(() => { load() }, [load])
 
-  const filtered = terms.filter((t) => {
-    if (!search) return true
-    const kw = search.toLowerCase()
-    return t.source.toLowerCase().includes(kw) || t.target.toLowerCase().includes(kw)
-  })
-  const filteredIndices = filtered.map((item) => terms.indexOf(item))
-  const allFilteredSelected = filteredIndices.length > 0 && filteredIndices.every((idx) => selectedIndices.has(idx))
+  const filteredItems = useMemo(() => {
+    const kw = deferredSearch.trim().toLowerCase()
+    const out: { term: GlossaryTerm; realIdx: number }[] = []
+    for (let i = 0; i < terms.length; i += 1) {
+      const term = terms[i]
+      if (!kw || term.source.toLowerCase().includes(kw) || term.target.toLowerCase().includes(kw)) {
+        out.push({ term, realIdx: i })
+      }
+    }
+    return out
+  }, [terms, deferredSearch])
 
-  const handleToggleSelect = (index: number) => {
+  useEffect(() => {
+    virtualListRef.current?.resetAfterIndex(0)
+  }, [editingIndex, filteredItems])
+
+  const allFilteredSelected = useMemo(
+    () => filteredItems.length > 0 && filteredItems.every(({ realIdx }) => selectedIndices.has(realIdx)),
+    [filteredItems, selectedIndices],
+  )
+
+  const handleToggleSelect = useCallback((index: number) => {
     setSelectedIndices((prev) => {
       const next = new Set(prev)
       if (next.has(index)) next.delete(index)
       else next.add(index)
       return next
     })
-  }
+  }, [])
 
-  const handleToggleSelectAll = () => {
+  const handleToggleSelectAll = useCallback(() => {
     setSelectedIndices((prev) => {
       const next = new Set(prev)
       if (allFilteredSelected) {
-        filteredIndices.forEach((idx) => next.delete(idx))
+        filteredItems.forEach(({ realIdx }) => next.delete(realIdx))
       } else {
-        filteredIndices.forEach((idx) => next.add(idx))
+        filteredItems.forEach(({ realIdx }) => next.add(realIdx))
       }
       return next
     })
-  }
+  }, [allFilteredSelected, filteredItems])
 
   const handleBatchDelete = async () => {
     if (selectedIndices.size === 0) return
@@ -102,7 +198,7 @@ export const GlossaryPage: React.FC = () => {
       setMessage(t('glossary.msg_delete_error', 'Delete error: {msg}', { msg: e.message }))
       setMessageKind('err')
     }
-    setTimeout(() => setMessage(''), 2000)
+    scheduleClearMessage(2000)
   }
 
   const handleClearAll = async () => {
@@ -126,7 +222,7 @@ export const GlossaryPage: React.FC = () => {
       setMessage(t('glossary.msg_delete_error', 'Delete error: {msg}', { msg: e.message }))
       setMessageKind('err')
     }
-    setTimeout(() => setMessage(''), 2000)
+    scheduleClearMessage(2000)
   }
 
   const handleAdd = async () => {
@@ -145,28 +241,29 @@ export const GlossaryPage: React.FC = () => {
       setMessage(t('glossary.msg_add_error', 'Add error: {msg}', { msg: e.message }))
       setMessageKind('err')
     }
-    setTimeout(() => setMessage(''), 2000)
+    scheduleClearMessage(2000)
   }
 
-  const handleEdit = async (index: number) => {
-    if (!editForm.source.trim() || !editForm.target.trim()) return
+  const handleEdit = useCallback(async (index: number) => {
+    const form = editFormRef.current
+    if (!form.source.trim() || !form.target.trim()) return
     try {
-      const { status } = await api.updateGlossaryTerm(index, editForm)
+      const { status } = await api.updateGlossaryTerm(index, form)
       if (status !== 'ok') throw new Error(t('glossary.msg_failed', 'Could not save term'))
       setEditingIndex(null)
       toast(t('glossary.msg_updated', 'Term updated'), 'success')
       setMessage(t('glossary.msg_updated', 'Updated'))
       setMessageKind('ok')
-      load()
+      setTerms((prev) => prev.map((item, idx) => (idx === index ? { ...form } : item)))
     } catch (e: any) {
       toast(t('glossary.msg_update_error', 'Update error: {msg}', { msg: e.message }), 'error')
       setMessage(t('glossary.msg_update_error', 'Update error: {msg}', { msg: e.message }))
       setMessageKind('err')
     }
-    setTimeout(() => setMessage(''), 2000)
-  }
+    scheduleClearMessage(2000)
+  }, [scheduleClearMessage, t, toast])
 
-  const handleDelete = async (index: number) => {
+  const handleDelete = useCallback(async (index: number) => {
     const ok = await confirm({
       title: t('glossary.confirm_delete_title', 'Delete term'),
       message: t('glossary.confirm_delete') || 'Delete this term?',
@@ -179,14 +276,14 @@ export const GlossaryPage: React.FC = () => {
       toast(t('glossary.msg_deleted', 'Term deleted'), 'success')
       setMessage(t('glossary.msg_deleted', 'Deleted'))
       setMessageKind('ok')
-      load()
+      void load()
     } catch (e: any) {
       toast(t('glossary.msg_delete_error', 'Delete error: {msg}', { msg: e.message }), 'error')
       setMessage(t('glossary.msg_delete_error', 'Delete error: {msg}', { msg: e.message }))
       setMessageKind('err')
     }
-    setTimeout(() => setMessage(''), 2000)
-  }
+    scheduleClearMessage(2000)
+  }, [confirm, load, scheduleClearMessage, t, toast])
 
   const [importMode, setImportMode] = useState<'skip' | 'merge' | 'replace'>('merge')
 
@@ -230,7 +327,7 @@ export const GlossaryPage: React.FC = () => {
           setMessageKind('err')
         }
       }
-      setTimeout(() => setMessage(''), 4000)
+      scheduleClearMessage(4000)
     }
     reader.readAsText(file)
     e.target.value = ''
@@ -255,31 +352,38 @@ export const GlossaryPage: React.FC = () => {
       setMessage(t('glossary.export_failed', 'Export failed: {msg}', { msg: err?.message || err }))
       setMessageKind('err')
     }
-    setTimeout(() => setMessage(''), 2000)
+    scheduleClearMessage(2000)
   }
 
-  const startEdit = (term: GlossaryTerm, idx: number) => {
+  const startEdit = useCallback((term: GlossaryTerm, idx: number) => {
     setEditingIndex(idx)
     setEditForm({ ...term, bidirectional: Boolean(term.bidirectional) })
-  }
+  }, [])
 
-  const handleToggleBidirectional = async (term: GlossaryTerm, index: number) => {
+  const handleCancelEdit = useCallback(() => {
+    setEditingIndex(null)
+  }, [])
+
+  const handleToggleBidirectional = useCallback(async (term: GlossaryTerm, index: number) => {
     const nextBidirectional = !term.bidirectional
     try {
       const { status } = await api.updateGlossaryTerm(index, { ...term, bidirectional: nextBidirectional })
       if (status !== 'ok') throw new Error(t('glossary.msg_failed', 'Could not save term'))
       setMessage(nextBidirectional ? t('glossary.bidirectional', 'Bidirectional') : t('glossary.one_way', 'One-way'))
       setMessageKind('ok')
-      load()
+      setTerms((prev) => prev.map((item, idx) => (idx === index ? { ...item, bidirectional: nextBidirectional } : item)))
     } catch (e: any) {
       toast(t('glossary.msg_update_error', 'Update error: {msg}', { msg: e.message }), 'error')
       setMessage(t('glossary.msg_update_error', 'Update error: {msg}', { msg: e.message }))
       setMessageKind('err')
     }
-    setTimeout(() => setMessage(''), 2000)
-  }
+    scheduleClearMessage(2000)
+  }, [scheduleClearMessage, t, toast])
 
-  const allBidirectional = terms.length > 0 && terms.every((item) => Boolean(item.bidirectional))
+  const allBidirectional = useMemo(
+    () => terms.length > 0 && terms.every((item) => Boolean(item.bidirectional)),
+    [terms],
+  )
 
   const handleSetAllBidirectional = async (enabled: boolean) => {
     try {
@@ -290,14 +394,53 @@ export const GlossaryPage: React.FC = () => {
       toast(label, 'success')
       setMessage(label)
       setMessageKind('ok')
-      load()
+      setTerms((prev) => prev.map((item) => ({ ...item, bidirectional: enabled })))
     } catch (e: any) {
       toast(t('glossary.msg_update_error', 'Update error: {msg}', { msg: e.message }), 'error')
       setMessage(t('glossary.msg_update_error', 'Update error: {msg}', { msg: e.message }))
       setMessageKind('err')
     }
-    setTimeout(() => setMessage(''), 2000)
+    scheduleClearMessage(2000)
   }
+
+  const virtualItemData = useMemo<VirtualGlossaryRowData>(() => ({
+    items: filteredItems,
+    editingIndex,
+    editForm,
+    selectedIndices,
+    langOptions: LANG_OPTIONS,
+    t,
+    onToggleSelect: handleToggleSelect,
+    onChangeEditForm: setEditForm,
+    onSaveEdit: handleEdit,
+    onCancelEdit: handleCancelEdit,
+    onStartEdit: startEdit,
+    onDelete: handleDelete,
+    onToggleBidirectional: handleToggleBidirectional,
+  }), [
+    filteredItems,
+    editingIndex,
+    editForm,
+    selectedIndices,
+    LANG_OPTIONS,
+    t,
+    handleToggleSelect,
+    handleEdit,
+    handleCancelEdit,
+    startEdit,
+    handleDelete,
+    handleToggleBidirectional,
+  ])
+
+  const getVirtualItemSize = useCallback(
+    (index: number) => (filteredItems[index]?.realIdx === editingIndex ? EDIT_ROW_HEIGHT : NORMAL_ROW_HEIGHT),
+    [filteredItems, editingIndex],
+  )
+
+  const getVirtualItemKey = useCallback(
+    (index: number) => filteredItems[index]?.realIdx ?? index,
+    [filteredItems],
+  )
 
   if (loading) {
     return (
@@ -422,45 +565,63 @@ export const GlossaryPage: React.FC = () => {
       />
 
       {/* Term List */}
-      {filtered.length === 0 ? (
-        <EmptyState
-          icon={search ? <SearchEmptyIcon size={28} /> : <BookEmptyIcon size={28} />}
-          title={search ? t('glossary.empty_search') : t('glossary.empty_title')}
-          hint={search ? t('glossary.empty_search_hint', 'Try another keyword.') : t('glossary.empty_hint')}
-          action={
-            !search ? (
-              <button type="button" className="empty-start-btn" onClick={() => setShowAdd(true)}>
-                {t('glossary.add')}
-              </button>
-            ) : undefined
-          }
-        />
-      ) : (
-        <div className="hp-groups">
-          {filtered.map((term) => {
-            const realIdx = terms.indexOf(term)
-            return (
+      {(() => {
+        if (filteredItems.length === 0) {
+          return (
+            <EmptyState
+              icon={search ? <SearchEmptyIcon size={28} /> : <BookEmptyIcon size={28} />}
+              title={search ? t('glossary.empty_search') : t('glossary.empty_title')}
+              hint={search ? t('glossary.empty_search_hint', 'Try another keyword.') : t('glossary.empty_hint')}
+              action={
+                !search ? (
+                  <button type="button" className="empty-start-btn" onClick={() => setShowAdd(true)}>
+                    {t('glossary.add')}
+                  </button>
+                ) : undefined
+              }
+            />
+          )
+        }
+        if (filteredItems.length > VIRTUALIZE_THRESHOLD) {
+          return (
+            <VariableSizeList
+              ref={virtualListRef}
+              height={Math.min(listHeight, filteredItems.length * NORMAL_ROW_HEIGHT + 48)}
+              width="100%"
+              itemCount={filteredItems.length}
+              itemSize={getVirtualItemSize}
+              itemKey={getVirtualItemKey}
+              itemData={virtualItemData}
+              overscanCount={8}
+            >
+              {VirtualGlossaryRow}
+            </VariableSizeList>
+          )
+        }
+        return (
+          <div className="hp-groups">
+            {filteredItems.map(({ term, realIdx }) => (
               <GlossaryTermRow
                 key={realIdx}
                 term={term}
                 realIdx={realIdx}
                 isEditing={editingIndex === realIdx}
-                editForm={editForm}
+                editForm={editingIndex === realIdx ? editForm : EMPTY_EDIT_FORM}
                 selected={selectedIndices.has(realIdx)}
                 langOptions={LANG_OPTIONS}
                 t={t}
                 onToggleSelect={handleToggleSelect}
                 onChangeEditForm={setEditForm}
                 onSaveEdit={handleEdit}
-                onCancelEdit={() => setEditingIndex(null)}
+                onCancelEdit={handleCancelEdit}
                 onStartEdit={startEdit}
                 onDelete={handleDelete}
                 onToggleBidirectional={handleToggleBidirectional}
               />
-            )
-          })}
-        </div>
-      )}
+            ))}
+          </div>
+        )
+      })()}
     </div>
   )
 }

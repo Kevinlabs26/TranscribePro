@@ -77,6 +77,12 @@ export interface AsrPartialData {
   text: string
 }
 
+export interface PrivacyAutoStopData {
+  direction: Direction
+  reason: 'chinese_detected' | 'silence_timeout'
+  silence_minutes?: number
+}
+
 export type WSEvent =
   | { type: 'translation'; data: TranslationResult }
   | { type: 'volume'; data: VolumeData }
@@ -85,6 +91,7 @@ export type WSEvent =
   | { type: 'session_ended'; data: SessionEndedData }
   | { type: 'asr_partial'; data: AsrPartialData }
   | { type: 'speech_output'; data: SpeechOutputData }
+  | { type: 'privacy_auto_stop'; data: PrivacyAutoStopData }
 
 /** Settings ( Python config.Settings) */
 export type ProviderModelType = 'text' | 'asr' | 'tts'
@@ -149,6 +156,7 @@ export interface AppSettings {
   gemini_live_provider_profile?: string
   gemini_live_voice?: string
   gemini_live_strict_language?: boolean
+  gemini_live_strict_glossary?: boolean
   gemini_live_noise_gate?: boolean
   gemini_live_low_vad?: boolean
 
@@ -187,6 +195,17 @@ export interface AppSettings {
   speaker_embedding_model: 'eres2net_base' | 'titanet_small' | string
   app_theme: 'light' | 'dark' | 'system'
   sidebar_show_labels: boolean
+  receive_chinese_privacy_guard?: boolean
+  receive_silence_auto_stop_minutes?: number
+  background_recording_indicator?: boolean
+  last_receive_device?: string
+  last_receive_device_name?: string
+  last_send_input_device_name?: string
+  last_send_output_device_name?: string
+  receive_tts_output_device_name?: string
+  acknowledged_notice_app_version?: string
+  acknowledged_notice_revision?: string
+  acknowledged_notice_at?: string
 
   [key: string]: any
 }
@@ -271,6 +290,12 @@ export type FloatingSubtitles = Record<Direction, {
   translated: FloatingSubtitle | null
 }>
 
+export interface RecordingIndicatorStatus {
+  receiving: boolean
+  sending: boolean
+  startedAt: number
+}
+
 export interface AppUpdateStatus {
   event: string
   message?: string
@@ -325,6 +350,13 @@ export interface ElectronAPI {
   markCompletedAppUpdateShown?: (version: string) => Promise<void>
   getAppUpdateStatus?: () => Promise<AppUpdateStatus>
   onAppUpdateStatus?: (cb: (payload: AppUpdateStatus) => void) => () => void
+  showSystemNotification?: (title: string, body: string, theme?: 'light' | 'dark') => void
+  dismissDesktopToast?: () => void
+  setRecordingIndicatorEnabled?: (enabled: boolean) => void
+  requestRecordingIndicatorStatus?: () => void
+  stopAllFromIndicator?: () => void
+  focusMainWindow?: () => void
+  onRecordingIndicatorStatus?: (cb: (status: RecordingIndicatorStatus) => void) => () => void
 }
 
 /** Stats（ stats_manager.get_summary()） */

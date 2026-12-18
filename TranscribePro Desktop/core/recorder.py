@@ -47,10 +47,12 @@ class Recording:
     session_id: str = ""
     display_name: str = ""
     favorite: bool = False
+    size_bytes: int = 0
 
 
 class AudioRecorder:
     _file_lock = threading.Lock()
+    _WAV_INFO_CACHE_MAX = 2000
 
     def __init__(self, d=None):
         self.dir = d or RECORDINGS_DIR
@@ -63,6 +65,7 @@ class AudioRecorder:
         self._meta_path = None
         self._frames = 0
         self._flushed_frames = 0
+        self._wav_info_cache: dict[tuple[str, int, int], tuple[float, int]] = {}
         self._lock = threading.Lock()
 
     @property
@@ -265,8 +268,15 @@ class AudioRecorder:
         recordings = []
         want = (session_id or "").strip()
         try:
-            files = sorted(self.dir.glob("rec_*.wav"), key=lambda x: x.stat().st_mtime, reverse=True)
-            for fp in files:
+            entries = []
+            for fp in self.dir.glob("rec_*.wav"):
+                try:
+                    st = fp.stat()
+                except OSError:
+                    continue
+                entries.append((st.st_mtime_ns, st.st_mtime, st.st_size, fp))
+            entries.sort(key=lambda item: item[0], reverse=True)
+            for mtime_ns, mtime, size_bytes, fp in entries:
                 marker = fp.with_suffix(".favorite")
                 favorite = not marker.is_symlink() and marker.is_file()
                 if favorites_only and not favorite:
@@ -276,24 +286,35 @@ class AudioRecorder:
                 if want and rec_session != want and want not in fp.stem:
                     continue
                 rec_type = str(meta.get("recording_type") or "source")
-                try:
-                    info = sf.info(str(fp))
-                    duration = info.duration
-                    sr = info.samplerate
-                except Exception:
-                    duration = float(meta.get("duration") or 0.0)
-                    sr = 16000
+                cache_key = (str(fp), mtime_ns, size_bytes)
+                cached_info = self._wav_info_cache.get(cache_key)
+                if cached_info is not None:
+                    duration, sr = cached_info
+                else:
+                    try:
+                        info = sf.info(str(fp))
+                        duration = info.duration
+                        sr = info.samplerate
+                        if len(self._wav_info_cache) >= self._WAV_INFO_CACHE_MAX:
+                            oldest = next(iter(self._wav_info_cache), None)
+                            if oldest is not None:
+                                self._wav_info_cache.pop(oldest, None)
+                        self._wav_info_cache[cache_key] = (duration, sr)
+                    except Exception:
+                        duration = float(meta.get("duration") or 0.0)
+                        sr = 16000
                 recordings.append(
                     Recording(
                         filename=fp.name,
                         filepath=fp,
                         duration=duration,
                         sample_rate=sr,
-                        created_at=datetime.fromtimestamp(fp.stat().st_mtime),
+                        created_at=datetime.fromtimestamp(mtime),
                         recording_type=rec_type,
                         session_id=rec_session,
                         display_name=self._read_display_name(fp),
                         favorite=favorite,
+                        size_bytes=size_bytes,
                     )
                 )
                 if len(recordings) >= limit:

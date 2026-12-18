@@ -12,6 +12,7 @@ files:
   - dist/**/*
   - dist-electron/**/*
   - '!**/.env'
+  - '!**/.env.*'
 
 extraResources:
   - from: ../LICENSE
@@ -36,6 +37,8 @@ extraResources:
     filter:
       - "**/*"
       - "!Scripts/**"
+      - "!**/.env"
+      - "!**/.env.*"
       - "!**/__pycache__/**"
       - "!.ready"
       - "!Lib/site-packages/av/**"
@@ -43,8 +46,10 @@ extraResources:
       - "!Lib/site-packages/av-*.dist-info/**"
   - from: .runtime/audio-ffmpeg-runtime/site-packages/
     to: python/Lib/site-packages/
+    filter: ["**/*", "!**/.env", "!**/.env.*"]
   - from: .runtime/audio-ffmpeg-runtime/licenses/
     to: licenses/ffmpeg/
+    filter: ["**/*", "!**/.env", "!**/.env.*"]
   - from: build/tray-icon.ico
     to: build/tray-icon.ico
   - from: build/icon.ico

@@ -22,7 +22,20 @@ def digest(path, algorithm="sha256"):
         return hashlib.file_digest(file, algorithm).digest()
 
 
+def verify_core_sources(source, bundled):
+    """Compare the whole Python payload, including newly added modules."""
+    expected = {p.relative_to(source) for p in source.rglob("*.py")}
+    actual = {p.relative_to(bundled) for p in bundled.rglob("*.py")}
+    if not expected or actual != expected:
+        raise ValueError(f"Core file set mismatch: missing={expected - actual}, extra={actual - expected}")
+    for path in sorted(expected):
+        if digest(source / path) != digest(bundled / path):
+            raise ValueError(f"Core source mismatch: {path}")
+
+
 def main():
+    if not __debug__:
+        raise RuntimeError("Package verification requires Python assertions enabled")
     folder = Path(sys.argv[1]).resolve()
     if not folder.is_relative_to(ROOT / "release"):
         raise ValueError("Package verification output must stay under the project's release directory")
@@ -36,7 +49,8 @@ def main():
     asset = next(item for item in metadata["files"] if item["url"] == installer.name)
     assert str(metadata["version"]) == version and asset["sha512"] == expected_sha512
     assert metadata["path"] == installer.name and metadata["sha512"] == expected_sha512
-    assert not list(resources.rglob(".env*"))
+    if any(resources.rglob(".env*", case_sensitive=False)):
+        raise ValueError("Unexpected environment file in package resources")
     assert not list((resources / "config").glob("*.json*"))
     assert not (resources / "config").exists()
     assert not (resources / "core/auth.py").exists()
@@ -54,10 +68,8 @@ def main():
          str(resources / "python/Lib/site-packages")],
         check=True,
     )
-    for name in ("requirements-windows-py314.lock", "requirements-bootstrap.lock", "core/public_http.py", "core/provider_http.py",
-                 "core/errors.py", "core/diagnostics.py", "config.py",
-                 "core/audio_capture.py", "core/pipeline.py", "core/tts_engine.py", "core/mt_engine.py",
-                 "core/database.py", "core/history.py", "core/history_export.py", "core/automation.py", "core/server.py", "core/update_checker.py",
+    verify_core_sources(ROOT / "core", resources / "core")
+    for name in ("requirements-windows-py314.lock", "requirements-bootstrap.lock", "requirements.txt", "config.py",
                  "build/icon.ico", "build/tray-icon.ico", "build/icon-256.png"):
         assert digest(resources / name) == digest(ROOT / name), name
     icon = (resources / "build/icon.ico").read_bytes()
@@ -77,7 +89,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const archive = process.argv[1];
 const entries = a.listPackage(archive).map(p => p.replaceAll('\\', '/'));
-if (entries.some(p => /(^|\/)\.env($|\.)/.test(p))) throw Error('Bundled env file');
+if (entries.some(p => /(^|\/)\.env($|\.)/i.test(p))) throw Error('Bundled env file');
 if (JSON.parse(a.extractFile(archive, 'package.json')).version !== process.argv[2]) throw Error('Version mismatch');
 for (const dir of ['dist', 'dist-electron']) {
   for (const name of fs.readdirSync(path.join(process.argv[3], dir), { recursive: true })) {

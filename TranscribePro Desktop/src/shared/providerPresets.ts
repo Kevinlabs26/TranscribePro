@@ -55,7 +55,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     name: 'Google Gemini',
     base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
     api_format: 'chat_completions',
-    text_model: 'gemini-2.5-flash',
+    text_model: 'gemini-3.5-flash-lite',
     key_url: 'https://aistudio.google.com/apikey',
   },
   {

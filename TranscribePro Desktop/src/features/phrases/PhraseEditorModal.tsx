@@ -5,6 +5,8 @@ import { languageOptions } from '../../shared/constants'
 import { phrasesApi } from './api'
 import type { PhraseCategory, PhraseDraft } from './types'
 
+const MAX_PHRASE_TEXT_CHARS = 2000
+
 interface PhraseEditorModalProps {
   open: boolean
   initial: PhraseDraft | null
@@ -100,8 +102,11 @@ export const PhraseEditorModal: React.FC<PhraseEditorModalProps> = ({
           </datalist>
         </label>
         <label>
-          {t('phrases.source_text', 'Prompt text (your language)')}
-          <textarea className="ph-input" rows={2} maxLength={500} value={draft.source_text} onChange={(e) => setDraft({ ...draft, source_text: e.target.value })} />
+          <span className="ph-label-head">
+            <span>{t('phrases.source_text', 'Prompt text (your language)')}</span>
+            <span className="ph-char-count">{draft.source_text.length} / {MAX_PHRASE_TEXT_CHARS}</span>
+          </span>
+          <textarea className="ph-input" rows={3} maxLength={MAX_PHRASE_TEXT_CHARS} value={draft.source_text} onChange={(e) => setDraft({ ...draft, source_text: e.target.value })} />
         </label>
         <div className="ph-translate-bar">
           <label className="ph-fav-check">
@@ -113,8 +118,11 @@ export const PhraseEditorModal: React.FC<PhraseEditorModalProps> = ({
           </button>
         </div>
         <label>
-          {t('phrases.target_text', 'Spoken text (proofread translation)')}
-          <textarea className="ph-input" rows={3} maxLength={500} value={draft.target_text} onChange={(e) => setDraft({ ...draft, target_text: e.target.value })} />
+          <span className="ph-label-head">
+            <span>{t('phrases.target_text', 'Spoken text (proofread translation)')}</span>
+            <span className="ph-char-count">{draft.target_text.length} / {MAX_PHRASE_TEXT_CHARS}</span>
+          </span>
+          <textarea className="ph-input" rows={4} maxLength={MAX_PHRASE_TEXT_CHARS} value={draft.target_text} onChange={(e) => setDraft({ ...draft, target_text: e.target.value })} />
         </label>
         {error && <p className="ph-error" role="alert">{error}</p>}
         <div className="ph-modal-footer">

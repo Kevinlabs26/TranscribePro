@@ -54,7 +54,7 @@ def test_phrasebook_dos_bounds_and_chunked_batch_delete(monkeypatch, tmp_path):
 
     client = TestClient(server.app, headers={"X-TranscribePro-Token": "secret"})
     try:
-        assert client.post("/api/phrases/translate", json={"source_text": "x" * 1001, "target_lang": "fr"}).status_code == 422
+        assert client.post("/api/phrases/translate", json={"source_text": "x" * 2001, "target_lang": "fr"}).status_code == 422
         assert client.post("/api/phrases/batch-delete", json={"ids": list(range(1, 2002))}).status_code == 422
         assert client.post("/api/phrases/reorder", json={"ids": list(range(1, 2002))}).status_code == 422
         assert client.post("/api/phrases/categories/reorder", json={"ids": list(range(1, 2002))}).status_code == 422

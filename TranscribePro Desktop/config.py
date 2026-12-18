@@ -36,7 +36,7 @@ for _dir in (CONFIG_DIR, LOGS_DIR, RECORDINGS_DIR, MODELS_DIR):
         _dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
-APP_VERSION = "1.0.58"
+APP_VERSION = "1.0.59"
 APP_NAME = "TranscribePro"
 # GitHub owner/repo for default update + support links (override with TRANSCRIBEPRO_GITHUB_REPO).
 GITHUB_REPO = (os.getenv("TRANSCRIBEPRO_GITHUB_REPO") or "Kevinlabs26/TranscribePro").strip().strip("/")
@@ -276,9 +276,9 @@ class Settings(BaseSettings):
     offline_mode: bool = Field(default=False)
     ollama_model: str = Field(default="gemma2:9b")
     ollama_base_url: str = Field(default="http://localhost:11434")
-    auto_record: bool = Field(default=True)
+    auto_record: bool = Field(default=False)
     # 0 = keep forever; N = delete recordings older than N days on list/cleanup
-    recordings_retention_days: int = Field(default=0)
+    recordings_retention_days: int = Field(default=7)
     vad_silence_duration: float = Field(default=0.8)
     asr_engine: str = Field(default="custom_openai")
     asr_cloud_glossary_hints: bool = Field(default=False)
@@ -299,6 +299,7 @@ class Settings(BaseSettings):
     gemini_live_provider_profile: str = Field(default="")
     gemini_live_voice: str = Field(default="")
     gemini_live_strict_language: bool = Field(default=True)
+    gemini_live_strict_glossary: bool = Field(default=False)
     gemini_live_noise_gate: bool = Field(default=False)
     gemini_live_low_vad: bool = Field(default=False)
     tts_engine: str = Field(default="edge" if sys.platform == "darwin" else "local")
@@ -310,6 +311,35 @@ class Settings(BaseSettings):
     tts_openai_model: str = Field(default="tts-1")
     tts_openai_voice: str = Field(default="alloy")
     tts_openai_instructions: str = Field(default="")
+    receive_chinese_privacy_guard: bool = Field(default=True)
+    receive_silence_auto_stop_minutes: int = Field(default=3)
+    background_recording_indicator: bool = Field(default=True)
+    acknowledged_notice_app_version: str = Field(default="")
+    acknowledged_notice_revision: str = Field(default="")
+    acknowledged_notice_at: str = Field(default="")
+
+    @field_validator("receive_chinese_privacy_guard", mode="before")
+    @classmethod
+    def _normalize_receive_chinese_privacy_guard(cls, value):
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "on")
+        return bool(value)
+
+    @field_validator("background_recording_indicator", mode="before")
+    @classmethod
+    def _normalize_background_recording_indicator(cls, value):
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "on")
+        return bool(value)
+
+    @field_validator("receive_silence_auto_stop_minutes", mode="before")
+    @classmethod
+    def _normalize_receive_silence_auto_stop_minutes(cls, value):
+        try:
+            minutes = int(value)
+        except (TypeError, ValueError):
+            minutes = 0
+        return max(0, min(60, minutes))
 
     @field_validator("offline_mode", mode="before")
     @classmethod
@@ -431,13 +461,18 @@ class Settings(BaseSettings):
 
     last_receive_source_lang: str = Field(default="fr")
     last_receive_target_lang: str = Field(default="zh")
+    last_receive_device: str = Field(default="system:default")
+    last_receive_device_name: str = Field(default="")
     receive_tts_enabled: bool = Field(default=False)
     receive_tts_output_device: str = Field(default="system")
+    receive_tts_output_device_name: str = Field(default="")
     receive_tts_volume: int = Field(default=70, ge=0, le=100)
     last_send_source_lang: str = Field(default="zh")
     last_send_target_lang: str = Field(default="fr")
     last_send_output_device: str = Field(default="default")
+    last_send_output_device_name: str = Field(default="")
     last_send_input_device: str = Field(default="mic:default")
+    last_send_input_device_name: str = Field(default="")
     last_send_transcribe_only: bool = Field(default=False)
     send_monitor_mode: str = Field(default="off")
 
@@ -459,7 +494,7 @@ class Settings(BaseSettings):
     speaker_diarization_backend: str = Field(default="auto")
     # eres2net_base | titanet_small — ONNX models under MODELS_DIR/speaker/
     speaker_embedding_model: str = Field(default="eres2net_base")
-    app_theme: str = Field(default="dark")
+    app_theme: str = Field(default="light")
     app_language: str = Field(default="zh")
     sidebar_show_labels: bool = Field(default=False)
     tutorial_completed: bool = Field(default=False)

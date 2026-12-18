@@ -7,10 +7,15 @@
 
 import { api } from '../api/client'
 
-/** Parse PCM16 WAV → samples + rate (our capture format). */
-export function parseWavPcm16(
-  data: ArrayBuffer,
-): { samples: Float32Array; sampleRate: number; channels: number } | null {
+interface WavPcm16Header {
+  view: DataView
+  sampleRate: number
+  channels: number
+  dataOffset: number
+  totalSamples: number
+}
+
+function parseWavPcm16Header(data: ArrayBuffer): WavPcm16Header | null {
   if (data.byteLength < 44) return null
   const view = new DataView(data)
   if (view.getUint32(0, false) !== 0x52494646 /* RIFF */) return null
@@ -47,6 +52,17 @@ export function parseWavPcm16(
     Math.max(0, Math.min(dataSize, view.byteLength - dataOffset)) / sampleBytes,
   )
   if (totalSamples < 8) return null
+  return { view, sampleRate, channels, dataOffset, totalSamples }
+}
+
+/** Parse PCM16 WAV → samples + rate (our capture format). */
+export function parseWavPcm16(
+  data: ArrayBuffer,
+): { samples: Float32Array; sampleRate: number; channels: number } | null {
+  const header = parseWavPcm16Header(data)
+  if (!header) return null
+  const { view, sampleRate, channels, dataOffset, totalSamples } = header
+  const sampleBytes = 2 * channels
   const samples = new Float32Array(totalSamples)
   for (let s = 0; s < totalSamples; s++) {
     samples[s] = view.getInt16(dataOffset + s * sampleBytes, true) / 32768
@@ -62,19 +78,20 @@ export function wavToAudioBuffer(ctx: AudioContext, data: ArrayBuffer): AudioBuf
   return buffer
 }
 
-/** Peak bars 0..1 for waveform UI from PCM16 WAV. */
+/** Peak bars 0..1 for waveform UI from PCM16 WAV without allocating sample arrays. */
 export function extractPeaksFromWavPcm(data: ArrayBuffer, barCount = 96): number[] {
-  const parsed = parseWavPcm16(data)
-  if (!parsed) return []
-  const { samples } = parsed
-  const block = Math.max(1, Math.floor(samples.length / barCount))
+  const header = parseWavPcm16Header(data)
+  if (!header) return []
+  const { view, channels, dataOffset, totalSamples } = header
+  const sampleBytes = 2 * channels
+  const block = Math.max(1, Math.floor(totalSamples / barCount))
   const peaks: number[] = []
   for (let i = 0; i < barCount; i++) {
     const start = i * block
-    const end = Math.min(samples.length, start + block)
+    const end = Math.min(totalSamples, start + block)
     let peak = 0
     for (let s = start; s < end; s++) {
-      const v = Math.abs(samples[s])
+      const v = Math.abs(view.getInt16(dataOffset + s * sampleBytes, true)) / 32768
       if (v > peak) peak = v
     }
     peaks.push(peak)
@@ -93,12 +110,15 @@ export type RecordingPlayerCallbacks = {
 export type LoadOptions = {
   /** Default true. Set false to prepare sources without starting. */
   autoplay?: boolean
+  /** Default false. Set true only when caller also needs raw WAV buffer (e.g. peaks). */
+  includeRaw?: boolean
 }
 
 export type LoadResult = {
   durationSec: number
   rawBuf: ArrayBuffer | null
   usedWebAudio: boolean
+  aborted?: boolean
 }
 
 /**
@@ -119,6 +139,7 @@ export class RecordingPlayer {
   private useWebAudio = false
   private lastRawBuf: ArrayBuffer | null = null
   private durationSec = 0
+  private loadSeq = 0
   private cbs: RecordingPlayerCallbacks = {}
 
   setCallbacks(cbs: RecordingPlayerCallbacks) {
@@ -168,6 +189,20 @@ export class RecordingPlayer {
       URL.revokeObjectURL(this.objectUrl)
       this.objectUrl = null
     }
+  }
+
+  private detachAudioElement(el: HTMLAudioElement | null) {
+    if (!el) return
+    try {
+      el.ontimeupdate = null
+      el.onloadedmetadata = null
+      el.onended = null
+      el.onpause = null
+      el.onplay = null
+      el.pause()
+      el.removeAttribute('src')
+      el.load()
+    } catch { /* ignore */ }
   }
 
   private stopWebAudio(resetOffset = false) {
@@ -252,22 +287,84 @@ export class RecordingPlayer {
     el.onplay = () => this.cbs.onPlayingChange?.(true)
   }
 
+  private async tryHtmlAudio(blob: Blob, autoplay: boolean, seq: number): Promise<boolean> {
+    const url = URL.createObjectURL(blob)
+    const el = new Audio()
+    this.objectUrl = url
+    el.preload = 'auto'
+    this.wireHtmlAudio(el)
+    el.src = url
+    this.audioEl = el
+    this.useWebAudio = false
+    try {
+      if (autoplay) {
+        await el.play()
+      } else {
+        await new Promise<void>((resolve) => {
+          if (el.readyState >= 1) resolve()
+          else el.addEventListener('loadedmetadata', () => resolve(), { once: true })
+          window.setTimeout(() => resolve(), 800)
+        })
+      }
+      if (seq !== this.loadSeq) {
+        this.detachAudioElement(el)
+        if (this.audioEl === el) this.audioEl = null
+        if (this.objectUrl === url) this.revokeUrl()
+        else URL.revokeObjectURL(url)
+        return false
+      }
+      return true
+    } catch {
+      this.detachAudioElement(el)
+      if (this.audioEl === el) this.audioEl = null
+      if (this.objectUrl === url) this.revokeUrl()
+      else URL.revokeObjectURL(url)
+      return false
+    }
+  }
+
+  private async fetchRawBuffer(filename: string): Promise<ArrayBuffer | null> {
+    try {
+      const raw = await api.fetchRecordingBlob(filename, { browser: false })
+      if (raw && raw.size >= 44) return await raw.arrayBuffer()
+    } catch { /* optional */ }
+    return null
+  }
+
   async load(filename: string, opts: LoadOptions = {}): Promise<LoadResult> {
     const autoplay = opts.autoplay !== false
+    const includeRaw = opts.includeRaw === true
     this.stop(true)
+    const seq = ++this.loadSeq
     this.filename = filename
     this.lastRawBuf = null
     this.durationSec = 0
 
+    const abortedResult = (): LoadResult => ({
+      durationSec: 0,
+      rawBuf: null,
+      usedWebAudio: false,
+      aborted: true,
+    })
+
     let rawBuf: ArrayBuffer | null = null
     let browserBlob: Blob | null = null
-    try {
-      const raw = await api.fetchRecordingBlob(filename, { browser: false })
-      if (raw && raw.size >= 44) rawBuf = await raw.arrayBuffer()
-    } catch { /* optional */ }
-    try {
-      browserBlob = await api.fetchRecordingBlob(filename, { browser: true })
-    } catch { /* optional */ }
+    if (includeRaw) {
+      const [rawRes, browserRes] = await Promise.all([
+        this.fetchRawBuffer(filename),
+        api.fetchRecordingBlob(filename, { browser: true }).catch(() => null),
+      ])
+      if (seq !== this.loadSeq) return abortedResult()
+      rawBuf = rawRes
+      browserBlob = browserRes
+    } else {
+      browserBlob = await api.fetchRecordingBlob(filename, { browser: true }).catch(() => null)
+      if (seq !== this.loadSeq) return abortedResult()
+      if (!browserBlob || browserBlob.size < 44) {
+        rawBuf = await this.fetchRawBuffer(filename)
+        if (seq !== this.loadSeq) return abortedResult()
+      }
+    }
 
     this.lastRawBuf = rawBuf
 
@@ -277,69 +374,42 @@ export class RecordingPlayer {
 
     // 1) HTMLAudio + browser re-encode
     if (browserBlob && browserBlob.size >= 44) {
-      try {
-        const playBlob = browserBlob.type?.startsWith('audio/')
-          ? browserBlob
-          : new Blob([browserBlob], { type: 'audio/wav' })
-        const url = URL.createObjectURL(playBlob)
-        this.objectUrl = url
-        const el = new Audio()
-        el.preload = 'auto'
-        this.wireHtmlAudio(el)
-        el.src = url
-        this.audioEl = el
-        this.useWebAudio = false
-        if (autoplay) await el.play()
-        else {
-          await new Promise<void>((resolve) => {
-            if (el.readyState >= 1) resolve()
-            else el.addEventListener('loadedmetadata', () => resolve(), { once: true })
-            window.setTimeout(() => resolve(), 800)
-          })
-        }
-        const dur = this.getDurationSec()
-        return { durationSec: dur, rawBuf, usedWebAudio: false }
-      } catch {
-        this.audioEl = null
-        this.revokeUrl()
+      const playBlob = browserBlob.type?.startsWith('audio/')
+        ? browserBlob
+        : new Blob([browserBlob], { type: 'audio/wav' })
+      const ok = await this.tryHtmlAudio(playBlob, autoplay, seq)
+      if (seq !== this.loadSeq) return abortedResult()
+      if (ok) {
+        return { durationSec: this.getDurationSec(), rawBuf, usedWebAudio: false }
       }
+    }
+
+    // Lazily fetch original WAV only if browser-encoded blob failed HTMLAudio playback
+    if (!rawBuf) {
+      rawBuf = await this.fetchRawBuffer(filename)
+      if (seq !== this.loadSeq) return abortedResult()
+      this.lastRawBuf = rawBuf
     }
 
     // 2) HTMLAudio + original WAV
     if (rawBuf) {
-      try {
-        const url = URL.createObjectURL(new Blob([rawBuf], { type: 'audio/wav' }))
-        this.objectUrl = url
-        const el = new Audio()
-        el.preload = 'auto'
-        this.wireHtmlAudio(el)
-        el.src = url
-        this.audioEl = el
-        this.useWebAudio = false
-        if (autoplay) await el.play()
-        else {
-          await new Promise<void>((resolve) => {
-            if (el.readyState >= 1) resolve()
-            else el.addEventListener('loadedmetadata', () => resolve(), { once: true })
-            window.setTimeout(() => resolve(), 800)
-          })
-        }
-        const dur = this.getDurationSec()
-        return { durationSec: dur, rawBuf, usedWebAudio: false }
-      } catch {
-        this.audioEl = null
-        this.revokeUrl()
+      const ok = await this.tryHtmlAudio(new Blob([rawBuf], { type: 'audio/wav' }), autoplay, seq)
+      if (seq !== this.loadSeq) return abortedResult()
+      if (ok) {
+        return { durationSec: this.getDurationSec(), rawBuf, usedWebAudio: false }
       }
     }
 
     // 3) WebAudio PCM fallback
     const data = rawBuf || (browserBlob ? await browserBlob.arrayBuffer() : null)
+    if (seq !== this.loadSeq) return abortedResult()
     if (!data) throw new Error('Failed to load because no supported source was found.')
     if (!rawBuf) this.lastRawBuf = data
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext
     if (!AudioCtx) throw new Error('Failed to load because no supported source was found.')
     if (!this.waCtx) this.waCtx = new AudioCtx()
     if (this.waCtx.state === 'suspended') await this.waCtx.resume()
+    if (seq !== this.loadSeq) return abortedResult()
     let buffer = wavToAudioBuffer(this.waCtx, data)
     if (!buffer) {
       try {
@@ -348,6 +418,7 @@ export class RecordingPlayer {
         buffer = null
       }
     }
+    if (seq !== this.loadSeq) return abortedResult()
     if (!buffer) throw new Error('Failed to load because no supported source was found.')
     this.waBuffer = buffer
     this.startWebAudioAt(0, autoplay)
@@ -411,14 +482,10 @@ export class RecordingPlayer {
   }
 
   stop(reset = true) {
+    this.loadSeq += 1
     this.stopWebAudio(reset)
-    if (this.audioEl) {
-      try {
-        this.audioEl.pause()
-        this.audioEl.removeAttribute('src')
-      } catch { /* ignore */ }
-      this.audioEl = null
-    }
+    this.detachAudioElement(this.audioEl)
+    this.audioEl = null
     this.revokeUrl()
     this.useWebAudio = false
     if (reset) {

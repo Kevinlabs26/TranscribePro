@@ -1,6 +1,6 @@
 import type { AppSettings } from '../types'
 
-export type SettingsTabKey = 'general' | 'api' | 'mt' | 'asr' | 'tts' | 'subtitle' | 'data' | 'advanced'
+export type SettingsTabKey = 'general' | 'api' | 'mt' | 'asr' | 'tts' | 'subtitle' | 'privacy' | 'data' | 'advanced'
 
 type SettingsVisibilitySlice = Pick<AppSettings, 'live_speech_mode' | 'offline_mode'> | null | undefined
 

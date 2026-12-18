@@ -6,6 +6,7 @@ describe('scene presets', () => {
     for (const sceneId of SCENE_ORDER) {
       expect(SCENES[sceneId].settings.tts_mute).toBe(false)
       expect(sceneSettingsPatch(sceneId).tts_mute).toBe(false)
+      expect(SCENES[sceneId].settings.auto_record).toBe(false)
     }
   })
 })

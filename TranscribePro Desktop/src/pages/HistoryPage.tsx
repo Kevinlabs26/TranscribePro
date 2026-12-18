@@ -128,8 +128,10 @@ export const HistoryPage: React.FC = () => {
   const viewFromUrl = parseMainView(searchParams.get('view'))
   const [entries, setEntries] = useState<HistoryEntry[]>([])
   const [retryingEntry, setRetryingEntry] = useState<number | null>(null)
-  const retryTranslation = async (entry: HistoryEntry) => {
-    if (retryingEntry !== null || !entry.id) return
+  const retryingEntryRef = useRef<number | null>(null)
+  const retryTranslation = useCallback(async (entry: HistoryEntry) => {
+    if (retryingEntryRef.current !== null || !entry.id) return
+    retryingEntryRef.current = entry.id
     setRetryingEntry(entry.id)
     try {
       const result = await api.retryHistoryTranslation(entry.session_id, entry.id)
@@ -137,9 +139,10 @@ export const HistoryPage: React.FC = () => {
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), 'error')
     } finally {
+      retryingEntryRef.current = null
       setRetryingEntry(null)
     }
-  }
+  }, [toast])
 
   const [loading, setLoading] = useState(true)
   const [hasMore, setHasMore] = useState(false)
@@ -154,16 +157,24 @@ export const HistoryPage: React.FC = () => {
   const [artifactFilter, setArtifactFilter] = useState<ArtifactFilter>('all')
   const [renaming, setRenaming] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  const renameValueRef = useRef('')
+  renameValueRef.current = renameValue
   const [expandedEntries, setExpandedEntries] = useState<Set<string>>(new Set())
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const collapseStateInitializedRef = useRef(false)
   const focusedSessionRef = useRef<HTMLDivElement | null>(null)
   const [summarizing, setSummarizing] = useState<string | null>(null)
+  const summarizingRef = useRef<string | null>(null)
   const [summaries, setSummaries] = useState<Map<string, string>>(() => loadJsonMap<string>(SUMMARIES_LS_KEY))
   const [summaryModes, setSummaryModes] = useState<Map<string, string>>(new Map())
   const [briefing, setBriefing] = useState<string | null>(null)
+  const briefingRef = useRef<string | null>(null)
   const [briefs, setBriefs] = useState<Map<string, MeetingBrief>>(() => loadJsonMap<MeetingBrief>(BRIEFS_LS_KEY))
+  const briefsRef = useRef(briefs)
+  briefsRef.current = briefs
   const [reviewedActions, setReviewedActions] = useState<Map<string, Set<number>>>(() => loadReviewedMap())
+  const reviewedActionsRef = useRef(reviewedActions)
+  reviewedActionsRef.current = reviewedActions
   const [activeScene, setActiveScene] = useState<SceneId>('meeting')
   /** session_id → recording count (for list chips / filter) */
   const [recordingCounts, setRecordingCounts] = useState<Map<string, number>>(new Map())
@@ -176,13 +187,16 @@ export const HistoryPage: React.FC = () => {
   useEffect(() => { saveJsonMap(SUMMARIES_LS_KEY, summaries) }, [summaries])
   useEffect(() => { saveReviewedMap(reviewedActions) }, [reviewedActions])
 
-  const SUMMARY_MODES = [
+  const SUMMARY_MODES = useMemo(() => [
     { value: 'meeting', label: t('history.summary_mode_meeting', '📋 Meeting Summary') },
     { value: 'lecture', label: t('history.summary_mode_lecture', '📖 Lecture Notes') },
     { value: 'video', label: t('history.summary_mode_video', '🎬 Video Summary') },
     { value: 'story', label: t('history.summary_mode_story', '🎙️ Story/Interview') },
     { value: 'brief', label: t('history.summary_mode_brief', '✂️ Brief') },
-  ]
+  ], [t])
+
+  const focusSessionRef = useRef(focusSession)
+  focusSessionRef.current = focusSession
 
   const load = useCallback(async () => {
     const generation = ++loadGenerationRef.current
@@ -199,6 +213,21 @@ export const HistoryPage: React.FC = () => {
         api.getHistoryArtifacts().catch(() => ({ sessions: {} })),
       ])
       if (generation !== loadGenerationRef.current) return
+      // Initialize collapsed groups synchronously with entries so the very first
+      // render of SessionGroup knows which groups are collapsed (no N+1 burst).
+      if (!collapseStateInitializedRef.current && data.length > 0) {
+        collapseStateInitializedRef.current = true
+        const sessionIds = new Set(data.map((entry) => entry.session_id || 'default'))
+        const stored = loadCollapsedGroups()
+        const nextCollapsed = stored
+          ? new Set(Array.from(stored).filter((id) => sessionIds.has(id)))
+          : new Set(sessionIds)
+        sessionIds.forEach((id) => {
+          if (!stored || !stored.has(id)) nextCollapsed.add(id)
+        })
+        if (focusSessionRef.current) nextCollapsed.delete(focusSessionRef.current)
+        setCollapsedGroups(nextCollapsed)
+      }
       setEntries(data)
       historyOffsetRef.current = data.length
       setHasMore(data.length === HISTORY_BATCH_SIZE)
@@ -455,26 +484,27 @@ export const HistoryPage: React.FC = () => {
   const openActionCount = useMemo(() => allActions.filter((r) => !r.reviewed).length, [allActions])
   const doneActionCount = useMemo(() => allActions.filter((r) => r.reviewed).length, [allActions])
 
-  const toggleExpand = (sessionId: string) => {
+  const toggleExpand = useCallback((sessionId: string) => {
     setExpandedEntries((prev) => {
       const next = new Set(prev)
       if (next.has(sessionId)) next.delete(sessionId)
       else next.add(sessionId)
       return next
     })
-  }
+  }, [])
 
-  const toggleCollapse = (sessionId: string) => {
+  const toggleCollapse = useCallback((sessionId: string) => {
     setCollapsedGroups((prev) => {
       const next = new Set(prev)
       if (next.has(sessionId)) next.delete(sessionId)
       else next.add(sessionId)
       return next
     })
-  }
+  }, [])
 
-  const handleSummarize = async (sessionId: string, mode: string = 'meeting') => {
-    if (summarizing === sessionId) return
+  const handleSummarize = useCallback(async (sessionId: string, mode: string = 'meeting') => {
+    if (summarizingRef.current === sessionId) return
+    summarizingRef.current = sessionId
     setSummarizing(sessionId)
     setSummaryModes((prev) => { if (prev.get(sessionId) === mode) return prev; const m = new Map(prev); m.set(sessionId, mode); return m })
     try {
@@ -492,12 +522,14 @@ export const HistoryPage: React.FC = () => {
       setSummaries((prev) => { const m = new Map(prev); m.set(sessionId, `⚠️ ${msg}`); return m })
       toast(msg, 'error')
     } finally {
+      summarizingRef.current = null
       setSummarizing(null)
     }
-  }
+  }, [t, toast])
 
-  const handleMeetingBrief = async (sessionId: string) => {
-    if (briefing === sessionId) return
+  const handleMeetingBrief = useCallback(async (sessionId: string) => {
+    if (briefingRef.current === sessionId) return
+    briefingRef.current = sessionId
     setBriefing(sessionId)
     try {
       const res = await api.getMeetingBrief(sessionId)
@@ -511,11 +543,12 @@ export const HistoryPage: React.FC = () => {
       console.error('Meeting brief:', err)
       toast(err?.message || t('history.brief_failed', '生成会议纪要失败'), 'error')
     } finally {
+      briefingRef.current = null
       setBriefing(null)
     }
-  }
+  }, [t, toast])
 
-  const toggleActionReview = (sessionId: string, actionIndex: number) => {
+  const toggleActionReview = useCallback((sessionId: string, actionIndex: number) => {
     setReviewedActions((current) => {
       const next = new Map(current)
       const reviewed = new Set(next.get(sessionId) ?? [])
@@ -538,13 +571,13 @@ export const HistoryPage: React.FC = () => {
         })
       return next
     })
-  }
+  }, [t, toast])
 
-  const exportMeetingBrief = (sessionId: string) => {
-    const brief = briefs.get(sessionId)
+  const exportMeetingBrief = useCallback((sessionId: string) => {
+    const brief = briefsRef.current.get(sessionId)
     if (!brief) return
 
-    const reviewed = reviewedActions.get(sessionId) ?? new Set<number>()
+    const reviewed = reviewedActionsRef.current.get(sessionId) ?? new Set<number>()
     const itemText = (item: MeetingBriefItem) => {
       const details = [
         item.owner ? `Owner: ${item.owner}` : '',
@@ -580,20 +613,21 @@ export const HistoryPage: React.FC = () => {
     link.download = `transcribepro-meeting-brief-${new Date().toISOString().slice(0, 10)}.md`
     link.click()
     URL.revokeObjectURL(url)
-  }
+  }, [])
 
-  const handleRename = async (sessionId: string) => {
-    if (renameValue.trim()) {
+  const handleRename = useCallback(async (sessionId: string) => {
+    const trimmed = renameValueRef.current.trim()
+    if (trimmed) {
       try {
-        await api.renameSession(sessionId, renameValue.trim())
+        await api.renameSession(sessionId, trimmed)
         toast(t('history.rename_ok', '会话已重命名'), 'success')
       } catch (err: any) {
         toast(err?.message || t('history.rename_failed', '重命名失败'), 'error')
       }
       setRenaming(null)
-      load()
+      void load()
     }
-  }
+  }, [load, t, toast])
 
   const handleExport = async (fmt: 'txt' | 'srt' | 'json' | 'docx') => {
     try {
@@ -1136,13 +1170,21 @@ const SessionGroup = React.memo(function SessionGroup({
   const [audioLoading, setAudioLoading] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const playerRef = React.useRef<RecordingPlayer | null>(null)
+  const playReqIdRef = React.useRef(0)
   const moreRef = React.useRef<HTMLDivElement | null>(null)
+
+  const loadedMetaSessionRef = useRef<string | null>(null)
+  const isGroupCollapsed = collapsedGroups.has(sessionId)
 
   const getPlayer = useCallback(() => {
     if (!playerRef.current) {
       const p = new RecordingPlayer()
       p.setCallbacks({
-        onTimeMs: (ms) => setAudioTimeMs(ms),
+        // Throttle time updates to 1s boundaries so WebAudio 60fps ticks do not
+        // re-render the full SessionGroup when the display only shows seconds.
+        onTimeMs: (ms) => setAudioTimeMs((prev) => (
+          Math.floor(prev / 1000) === Math.floor(ms / 1000) ? prev : ms
+        )),
         onPlayingChange: (playing) => setAudioPlaying(playing),
         onEnded: () => {
           setAudioPlaying(false)
@@ -1178,10 +1220,14 @@ const SessionGroup = React.memo(function SessionGroup({
   }, [sessionId])
 
   useEffect(() => {
+    if (isGroupCollapsed || loadedMetaSessionRef.current === sessionId) return
+    loadedMetaSessionRef.current = sessionId
     let cancelled = false
+    let completed = false
     api.getRecordingsForSession(sessionId)
       .then((list) => {
         if (cancelled) return
+        completed = true
         setSessionRecordings(list)
         // Prefer receive/system audio for multi-speaker review; else first file.
         const preferred =
@@ -1190,6 +1236,7 @@ const SessionGroup = React.memo(function SessionGroup({
       })
       .catch(() => {
         if (!cancelled) {
+          completed = true
           setSessionRecordings([])
           setActiveRecording(null)
         }
@@ -1197,12 +1244,19 @@ const SessionGroup = React.memo(function SessionGroup({
     void loadSpeakers()
     return () => {
       cancelled = true
-      playerRef.current?.dispose()
-      playerRef.current = null
-      setAudioPlaying(false)
-      setAudioTimeMs(0)
+      if (!completed && loadedMetaSessionRef.current === sessionId) {
+        loadedMetaSessionRef.current = null
+      }
     }
-  }, [sessionId, loadSpeakers])
+  }, [isGroupCollapsed, sessionId, loadSpeakers])
+
+  useEffect(() => () => {
+    playReqIdRef.current += 1
+    playerRef.current?.dispose()
+    playerRef.current = null
+    setAudioPlaying(false)
+    setAudioTimeMs(0)
+  }, [sessionId])
 
   // Close "More" menu on outside click
   useEffect(() => {
@@ -1272,6 +1326,7 @@ const SessionGroup = React.memo(function SessionGroup({
       toast(t('history.no_recording', '该会话没有可播放的录音'), 'info')
       return
     }
+    const reqId = ++playReqIdRef.current
     const player = getPlayer()
     try {
       // Pause if already playing this file
@@ -1285,10 +1340,13 @@ const SessionGroup = React.memo(function SessionGroup({
       if (player.currentFilename === filename && !player.isPlaying()) {
         await player.play()
       } else {
-        await player.load(filename)
+        const res = await player.load(filename)
+        if (res.aborted || reqId !== playReqIdRef.current) return
       }
+      if (reqId !== playReqIdRef.current) return
       setAudioPlaying(true)
     } catch (err: any) {
+      if (reqId !== playReqIdRef.current) return
       console.error('History play failed:', err)
       setAudioPlaying(false)
       const msg = String(err?.message || '')
@@ -1299,29 +1357,33 @@ const SessionGroup = React.memo(function SessionGroup({
         'error',
       )
     } finally {
-      setAudioLoading(false)
+      if (reqId === playReqIdRef.current) setAudioLoading(false)
     }
   }
 
   const seekToMs = async (ms: number) => {
     const filename = resolveRecordingFilename()
     if (!filename || typeof ms !== 'number' || ms < 0) return
+    const reqId = ++playReqIdRef.current
     const player = getPlayer()
     try {
       setAudioLoading(true)
       setActiveRecording(filename)
       if (player.currentFilename !== filename) {
-        await player.load(filename)
+        const res = await player.load(filename, { autoplay: false })
+        if (res.aborted || reqId !== playReqIdRef.current) return
       }
-      await player.seekMs(ms)
+      await player.seekMs(ms, { play: true })
+      if (reqId !== playReqIdRef.current) return
       setAudioPlaying(true)
       setFocusedTimestamp(ms)
     } catch (err: any) {
+      if (reqId !== playReqIdRef.current) return
       console.error('History seek/play failed:', err)
       setAudioPlaying(false)
       toast(err?.message || t('recordings.play_failed', '播放失败'), 'error')
     } finally {
-      setAudioLoading(false)
+      if (reqId === playReqIdRef.current) setAudioLoading(false)
     }
   }
 

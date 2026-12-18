@@ -10,7 +10,7 @@
  * stays perfectly even.
  */
 
-import React, { useRef, useCallback, useState, useEffect, useMemo } from 'react'
+import React, { useRef, useCallback, useState, useEffect, useMemo, useDeferredValue } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import type { Direction, SubtitleEntry, SubtitleCopyProgress } from '../types'
@@ -18,6 +18,7 @@ import { SearchIcon, LockIcon, UnlockIcon, MicEmptyIcon } from './Icons'
 import { EmptyState } from './EmptyState'
 import { SubtitleSummaryMarkdown } from './SubtitleSummaryMarkdown'
 import { SubtitleSplitHeader } from './SubtitleSplitHeader'
+import { SubtitleRow } from './SubtitleRow'
 import { useTranslation } from '../i18n'
 import { api } from '../api/client'
 import { colorOptions } from '../shared/constants'
@@ -31,7 +32,6 @@ import {
 import { toSimplifiedChinese } from '../shared/zhSimplified'
 import {
   mergeForDisplay as mergeEntries,
-  joinUtterance,
   type DisplayEntry,
   type MergeLevel,
 } from '../shared/subtitleMerge'
@@ -39,39 +39,20 @@ import { useFeedback } from './AppFeedback'
 import { normalizeSubtitleMode } from '../shared/subtitleMode'
 import { finalizedSubtitles, selectedSubtitleText } from '../shared/subtitleSelection'
 import type { ResolvedTheme } from '../shared/theme'
-import { getCurrentResolvedTheme, resolvePanelSubtitleColor } from '../shared/subtitleColor'
+import { getCurrentResolvedTheme } from '../shared/subtitleColor'
 import { isResumeDivider } from '../shared/sessionResume'
 import { highlightSearchMatches } from '../shared/searchHighlight'
 
-const SPEAKER_COLORS = [
-  '#4fc3f7', '#ffd54f', '#81c784', '#f06292',
-  '#ba68c8', '#ff8a65', '#4dd0e1', '#aed581',
-]
-function spkColor(id: number): string {
-  if (id <= 0) return '#a1a1aa'
-  return SPEAKER_COLORS[(id - 1) % SPEAKER_COLORS.length]
-}
-function spkTag(id: number): string { return id > 0 ? `${id}` : '' }
-
 const FILTER_ALL = 0
 const MERGE_LS_KEY = 'transcribepro.subtitleMergeLevel'
-const SUBTITLE_STATUSES = {
-  translating: ['…', 'subtitle.translating'],
-  translationFailed: ['!', 'subtitle.translation_failed'],
-  queued: ['◷', 'subtitle.audio_queued'],
-  synthesizing: ['…', 'subtitle.audio_synthesizing'],
-  playing: ['▶', 'subtitle.audio_playing'],
-  played: ['✓', 'subtitle.audio_played'],
-  failed: ['', 'console.speech_failed'],
-  skipped: ['', 'subtitle.audio_skipped'],
-  muted: ['–', 'console.speech_muted'],
-  cancelled: ['–', 'subtitle.audio_cancelled'],
-} as const
 
-function subtitleStatus(part: SubtitleEntry) {
-  if (!part.isFinal) return 'translating'
-  if (part.translationFailed) return 'translationFailed'
-  return part.speechStatus
+function areStringArraysEqual(a: string[], b: string[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
 }
 
 function modeToSetting(mode: string): string {
@@ -116,17 +97,20 @@ export const SubtitlePanel: React.FC<Props> = React.memo(({
   const { t } = useTranslation()
   const { toast } = useFeedback()
   const [retryingEntryId, setRetryingEntryId] = useState<number | null>(null)
+  const retryingEntryIdRef = useRef<number | null>(null)
   const retryTranslation = useCallback(async (part: SubtitleEntry) => {
-    if (retryingEntryId !== null || !part.historyEntryId) return
+    if (retryingEntryIdRef.current !== null || !part.historyEntryId) return
+    retryingEntryIdRef.current = part.historyEntryId
     setRetryingEntryId(part.historyEntryId)
     try {
       await onRetryTranslation(streamType, part)
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), 'error')
     } finally {
+      retryingEntryIdRef.current = null
       setRetryingEntryId(null)
     }
-  }, [retryingEntryId, onRetryTranslation, streamType, toast])
+  }, [onRetryTranslation, streamType, toast])
   const COLOR_OPTS = colorOptions(t)
   const listScrollRef = useRef<HTMLDivElement | null>(null)
   const stickToBottomRef = useRef(true)
@@ -148,7 +132,8 @@ export const SubtitlePanel: React.FC<Props> = React.memo(({
   const morePopupRef = useRef<HTMLDivElement | null>(null)
   const [glossarySource, setGlossarySource] = useState<string[]>([])
   const [glossaryTarget, setGlossaryTarget] = useState<string[]>([])
-  const normalizedSearch = useMemo(() => toSimplifiedChinese(search.trim()), [search])
+  const deferredSearch = useDeferredValue(search)
+  const normalizedSearch = useMemo(() => toSimplifiedChinese(deferredSearch.trim()), [deferredSearch])
   const glossaryHighlightSource = useMemo(() => createGlossaryHighlighter(glossarySource), [glossarySource])
   const glossaryHighlightTarget = useMemo(() => createGlossaryHighlighter(glossaryTarget), [glossaryTarget])
   const highlightSource = useMemo(
@@ -217,12 +202,14 @@ export const SubtitlePanel: React.FC<Props> = React.memo(({
     const loadPhrases = () => {
       api.getGlossaryPhrases()
         .then((p) => {
-          setGlossarySource(p.source || [])
-          setGlossaryTarget(p.target || [])
+          const nextSource = p.source || []
+          const nextTarget = p.target || []
+          setGlossarySource((prev) => (areStringArraysEqual(prev, nextSource) ? prev : nextSource))
+          setGlossaryTarget((prev) => (areStringArraysEqual(prev, nextTarget) ? prev : nextTarget))
         })
         .catch(() => {
-          setGlossarySource([])
-          setGlossaryTarget([])
+          setGlossarySource((prev) => (prev.length === 0 ? prev : []))
+          setGlossaryTarget((prev) => (prev.length === 0 ? prev : []))
         })
     }
     loadPhrases()
@@ -292,13 +279,21 @@ export const SubtitlePanel: React.FC<Props> = React.memo(({
       ? t('subtitle.empty_send_hint', '启动后会翻译并播放你的发言')
       : isRunning ? t('subtitle.empty_hint_running') : t('subtitle.empty_hint_idle')
 
+  const scrollRafRef = useRef<number | null>(null)
+  const listScrollRafRef = useRef<number | null>(null)
+
   const scrollToBottom = useCallback((force = false) => {
     const el = listScrollRef.current
     if (!el) return
     if (!force && (frozen || !stickToBottomRef.current)) return
     const selection = window.getSelection()
     if (!force && selection?.anchorNode && !selection.isCollapsed && el.contains(selection.anchorNode)) return
-    el.scrollTop = el.scrollHeight
+    if (scrollRafRef.current !== null) return
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      const current = listScrollRef.current
+      if (current) current.scrollTop = current.scrollHeight
+    })
   }, [frozen])
 
   useEffect(() => {
@@ -307,10 +302,19 @@ export const SubtitlePanel: React.FC<Props> = React.memo(({
 
   // Track whether the user is near the bottom so we only auto-follow then.
   const onListScroll = useCallback(() => {
-    const el = listScrollRef.current
-    if (!el) return
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-    stickToBottomRef.current = distance < 48
+    if (listScrollRafRef.current !== null) return
+    listScrollRafRef.current = window.requestAnimationFrame(() => {
+      listScrollRafRef.current = null
+      const el = listScrollRef.current
+      if (!el) return
+      const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+      stickToBottomRef.current = distance < 48
+    })
+  }, [])
+
+  useEffect(() => () => {
+    if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current)
+    if (listScrollRafRef.current !== null) window.cancelAnimationFrame(listScrollRafRef.current)
   }, [])
 
   const speakerIds = useMemo(
@@ -515,157 +519,39 @@ export const SubtitlePanel: React.FC<Props> = React.memo(({
     }
   }
 
-  const renderRow = useCallback((e: DisplayEntry) => {
-    if (isResumeDivider(e)) {
-      return (
-        <div key={e.key} className="subtitle-resume-divider" role="separator">
-          <span>{t('subtitle.resumed_at', 'Resumed at {time}', { time: e.timestamp })}</span>
-        </div>
-      )
-    }
-    const rowMode = e.inputKind === 'typed' ? 'bilingual' : mode
-    const color = spkColor(e.speakerId)
-    const tag = spkTag(e.speakerId)
-    // Keep stored subtitle_color untouched, but map bright hues to dark ink on light bubbles.
-    const resolvedTargetColor = resolvePanelSubtitleColor(textColor, resolvedTheme)
-    // Neutral target color for meeting look; speaker color only on the name tag.
-    const tgtS: React.CSSProperties = {
-      color: resolvedTargetColor,
-      fontWeight: e.isFinal ? 500 : 400,
-      fontStyle: e.isFinal ? 'normal' : 'italic',
-      fontSize,
-      lineHeight: 1.45,
-    }
-    const srcS: React.CSSProperties = {
-      fontSize: Math.max(11, fontSize - 1),
-      lineHeight: 1.4,
-    }
-    const renderText = (key: 'sourceText' | 'translatedText', highlight: (text: string) => React.ReactNode) => {
-      const showStatus = (part: SubtitleEntry) =>
-        (key === 'sourceText') === (rowMode === 'source' || (rowMode !== 'target' && !part.translatedText))
-        && subtitleStatus(part)
-      if (!e.parts.some(showStatus)) return highlight(e[key])
-      const parts = e.parts.filter(part => part[key].trim() || (rowMode === 'target' && showStatus(part)))
-      let previous = ''
-      return parts.map((part) => {
-        const text = part[key].trim()
-        const joined = joinUtterance(previous, text)
-        const separator = text ? joined.slice(previous.length, joined.length - text.length) : ''
-        if (text) previous = text
-        const state = showStatus(part)
-        const [icon, labelKey] = state ? SUBTITLE_STATUSES[state] : ['', '']
-        const label = state ? t(labelKey) : undefined
-        return (
-          <React.Fragment key={part.sentenceId}>
-            {separator}{highlight(text)}
-            {state && <span className={`sr-status${state === 'played' ? ' sr-played' : ''}`}
-              role={icon ? 'img' : undefined} data-subtitle-status={state}
-              aria-label={icon ? label : undefined} title={icon ? label : undefined}>{icon || label}</span>}
-            {state === 'translationFailed' && part.historyEntryId && part.sessionId && (
-              <button type="button" className="sr-retry" data-subtitle-status="retry" disabled={retryingEntryId !== null}
-                onClick={() => void retryTranslation(part)}>
-                {retryingEntryId === part.historyEntryId
-                  ? t('history.retrying_translation', 'Translating…')
-                  : t('history.retry_translation', 'Retry translation')}
-              </button>
-            )}
-          </React.Fragment>
-        )
-      })
-    }
-    const sourceNode = renderText('sourceText', highlightSource)
-    const targetNode = renderText('translatedText', highlightTarget)
-    let body: React.ReactNode
-    if (rowMode === 'source')
-      body = <span className="sr-source" data-subtitle-text style={srcS}>{sourceNode}</span>
-    else if (rowMode === 'target')
-      body = <span className="sr-target" data-subtitle-text style={tgtS}>{targetNode}</span>
-    else if (rowMode === 'sidebyside')
-      body = (
-        <div className="sr-sbs">
-          <div className="sr-sbs-left">
-            <span className="sr-source" data-subtitle-text style={srcS}>{sourceNode}</span>
-          </div>
-          <div className="sr-sbs-divider" />
-          <div className="sr-sbs-right">
-            <span className="sr-target" data-subtitle-text style={tgtS}>{targetNode}</span>
-          </div>
-        </div>
-      )
-    else
-      body = (
-        <>
-          {e.sourceText ? (
-            <span className="sr-source" data-subtitle-text style={srcS}>{sourceNode}</span>
-          ) : null}
-          {e.translatedText ? (
-            <span className="sr-target" data-subtitle-text style={tgtS}>{targetNode}</span>
-          ) : null}
-          {!e.sourceText && !e.translatedText ? (
-            <span className="sr-target" style={{ ...tgtS, opacity: 0.4 }}>{'…'}</span>
-          ) : null}
-        </>
-      )
-
-    const isMe = streamType === 'send' && e.speakerId === 2
-    const isOther = streamType === 'receive' && e.speakerId === 1 && speakerIds.length <= 1
-    const rowClass = [
-      'subtitle-row',
-      `mode-${rowMode}`,
-      e.isFinal ? '' : 'temp',
-      isMe ? 'is-me' : '',
-      isOther ? 'is-other' : '',
-      !isMe && !isOther ? 'is-neutral' : '',
-    ].filter(Boolean).join(' ')
-    const displayName = isMe
-      ? t('subtitle.speaker_me', 'Me')
-      : isOther
-        ? t('subtitle.speaker_other', 'Other')
-        : (tag ? `${t('subtitle.speaker', 'Speaker')} ${tag}` : '')
-
-    return (
-      <div key={e.sentenceId} className={rowClass}>
-        <div className="sr-meta">
-          <span className="sr-time">{e.timestamp}</span>
-          {displayName && (
-            <span
-              className="sr-speaker"
-              style={{
-                color: isMe
-                  ? (resolvedTheme === 'light' ? '#c2410c' : '#fb923c')
-                  : isOther
-                    ? (resolvedTheme === 'light' ? '#7c3aed' : '#a78bfa')
-                    : color,
-              }}
-            >
-              {displayName}
-            </span>
-          )}
-          {e.mergedCount > 1 && (
-            <span className="sr-merged" title={t('subtitle.merged_hint', 'Merged short segments')}>
-              ×{e.mergedCount}
-            </span>
-          )}
-          {!e.isFinal && <span className="sr-live-dot" aria-hidden="true" />}
-          <button
-            type="button"
-            className="sr-copy"
-            title={t('subtitle.copy_line', 'Copy line')}
-            onClick={(ev) => {
-              ev.stopPropagation()
-              copyLine(e)
-            }}
-          >
-            {t('subtitle.copy', '复制')}
-          </button>
-        </div>
-        <div className="sr-bubble">
-          {body}
-        </div>
-      </div>
-    )
-  }, [textColor, resolvedTheme, fontSize, mode, highlightSource, highlightTarget, streamType, speakerIds.length, t, copyLine, retryingEntryId, retryTranslation])
-  const renderedRows = useMemo(() => displayed.map(renderRow), [displayed, renderRow])
+  const singleSpeaker = speakerIds.length <= 1
+  const renderedRows = useMemo(() => displayed.map((e) => (
+    <SubtitleRow
+      key={isResumeDivider(e) ? e.key : e.sentenceId}
+      entry={e}
+      mode={mode}
+      fontSize={fontSize}
+      textColor={textColor}
+      resolvedTheme={resolvedTheme}
+      streamType={streamType}
+      isSingleOtherSpeaker={streamType === 'receive' && e.speakerId === 1 && singleSpeaker}
+      highlightSource={highlightSource}
+      highlightTarget={highlightTarget}
+      retryingEntryId={retryingEntryId}
+      onCopyLine={copyLine}
+      onRetryTranslation={retryTranslation}
+      t={t}
+    />
+  )), [
+    displayed,
+    mode,
+    fontSize,
+    textColor,
+    resolvedTheme,
+    streamType,
+    singleSpeaker,
+    highlightSource,
+    highlightTarget,
+    retryingEntryId,
+    copyLine,
+    retryTranslation,
+    t,
+  ])
 
   return (
     <div className="subtitle-panel" role={splitView ? 'region' : undefined} aria-label={splitView ? title : undefined}>

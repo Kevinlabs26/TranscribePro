@@ -181,6 +181,34 @@ const api = {
     ipcRenderer.on('subtitle-settings-request', handler)
     return () => ipcRenderer.removeListener('subtitle-settings-request', handler)
   },
+  showSystemNotification: (title: string, body: string, theme?: 'light' | 'dark') => {
+    ipcRenderer.send('show-system-notification', { title, body, theme })
+  },
+  dismissDesktopToast: () => {
+    ipcRenderer.send('dismiss-desktop-toast')
+  },
+  setRecordingIndicatorEnabled: (enabled: boolean) => {
+    ipcRenderer.send('recording-indicator-enabled', enabled)
+  },
+  requestRecordingIndicatorStatus: () => {
+    ipcRenderer.send('recording-indicator-ready')
+  },
+  stopAllFromIndicator: () => {
+    ipcRenderer.send('recording-indicator-stop')
+  },
+  focusMainWindow: () => {
+    ipcRenderer.send('focus-main-window')
+  },
+  onRecordingIndicatorStatus: (
+    callback: (status: { receiving: boolean; sending: boolean; startedAt: number }) => void,
+  ) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      status: { receiving: boolean; sending: boolean; startedAt: number },
+    ) => callback(status)
+    ipcRenderer.on('recording-indicator-status', handler)
+    return () => ipcRenderer.removeListener('recording-indicator-status', handler)
+  },
 }
 
 // window.electronAPI

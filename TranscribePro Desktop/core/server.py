@@ -1,7 +1,7 @@
 """
 TranscribePro - Backend API & WebSocket daemon
 """
-import asyncio, json, os, re, secrets
+import asyncio, json, os, re, secrets, time
 import httpx
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
@@ -43,16 +43,16 @@ DAEMON_TOKEN = os.getenv("TRANSCRIBEPRO_DAEMON_TOKEN", "")
 
 class ConnectionManager:
     # Bounded outgoing queue: if a WS client is so slow that we back up by
-    # EVENT_QUEUE_MAXSIZE messages, we drop the oldest. This protects the
-    # daemon from unbounded memory growth when a single UI hangs. The status
-    # loop still drains the queue as fast as it can, so a brief stall is
-    # absorbed; a sustained stall gets `dropped` events logged.
+    # EVENT_QUEUE_MAXSIZE messages, we drop low-priority/oldest events. This
+    # protects the daemon from unbounded memory growth when a single UI hangs.
     EVENT_QUEUE_MAXSIZE = 1024
+    LOW_PRIORITY_EVENTS = frozenset({"volume", "asr_partial"})
 
     def __init__(self):
         self.active = set()
         self.q: asyncio.Queue = asyncio.Queue(maxsize=self.EVENT_QUEUE_MAXSIZE)
         self._dropped = 0
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     async def connect(self, ws):
         await ws.accept()
@@ -61,6 +61,24 @@ class ConnectionManager:
     def disconnect(self, ws):
         self.active.discard(ws)
 
+    def _enqueue_nowait(self, event: dict):
+        try:
+            self.q.put_nowait(event)
+        except asyncio.QueueFull:
+            # Preserve critical status/translation events over high-frequency drafts/meters.
+            if event.get("type") in self.LOW_PRIORITY_EVENTS:
+                self._dropped += 1
+                return
+            try:
+                self.q.get_nowait()  # drop oldest
+                self._dropped += 1
+            except Exception:
+                pass
+            try:
+                self.q.put_nowait(event)
+            except Exception:
+                pass
+
     def send(self, t, d):
         # ``get_running_loop`` is the only loop accessor that is safe to call
         # from worker threads in 3.10+ — ``get_event_loop`` is deprecated and
@@ -68,10 +86,19 @@ class ConnectionManager:
         # orphan the queued event. Fall back to the policy's loop if we are
         # not in an asyncio context yet (e.g. during interpreter shutdown).
         try:
+            running_loop = None
             try:
-                loop = asyncio.get_running_loop()
+                running_loop = asyncio.get_running_loop()
+                if self._loop is None:
+                    self._loop = running_loop
             except RuntimeError:
-                loop = asyncio.get_event_loop_policy().get_event_loop()
+                pass
+            loop = running_loop or (self._loop if (self._loop and self._loop.is_running()) else None)
+            if loop is None:
+                try:
+                    loop = asyncio.get_event_loop_policy().get_event_loop()
+                except RuntimeError:
+                    loop = None
             if not loop or not loop.is_running():
                 # No live loop: usually means the daemon is mid-shutdown.
                 # Log at debug so the user can grep the daemon log if they
@@ -81,20 +108,10 @@ class ConnectionManager:
                 )
                 return
             event = {"type": t, "data": d}
-            # Drain a slot first so the new event can always be enqueued;
-            # this trades per-event throughput for bounded memory.
-            try:
-                self.q.put_nowait(event)
-            except asyncio.QueueFull:
-                try:
-                    self.q.get_nowait()  # drop oldest
-                    self._dropped += 1
-                except Exception:
-                    pass
-                try:
-                    self.q.put_nowait(event)
-                except Exception:
-                    pass
+            if running_loop is loop:
+                self._enqueue_nowait(event)
+            else:
+                loop.call_soon_threadsafe(self._enqueue_nowait, event)
         except Exception as exc:
             # Never let a logging/event failure crash the producer, but
             # do log it once so a silent-drop stream doesn't go completely
@@ -105,14 +122,19 @@ class ConnectionManager:
     def dropped(self) -> int:
         return self._dropped
 
+    async def _send_one(self, ws, event: dict):
+        try:
+            await asyncio.wait_for(ws.send_json(event), timeout=2.0)
+        except Exception:
+            self.disconnect(ws)
+
     async def loop(self):
+        self._loop = asyncio.get_running_loop()
         while True:
             e = await self.q.get()
-            for ws in list(self.active):
-                try:
-                    await ws.send_json(e)
-                except Exception:
-                    self.disconnect(ws)
+            clients = list(self.active)
+            if clients:
+                await asyncio.gather(*(self._send_one(ws, e) for ws in clients), return_exceptions=True)
 
 
 mgr = ConnectionManager()
@@ -910,36 +932,40 @@ async def clear_local_data(request: ClearLocalDataRequest):
     if translation_manager.receive_pipeline or translation_manager.send_output_busy or audio_recorder.is_recording:
         return JSONResponse(status_code=409, content={"code": "session_active", "error": "Stop the active session before clearing local data."})
 
-    result = {"history": False, "recordings_deleted": 0, "stats": False, "cache": False, "errors": []}
-    for name, clear in (
-        ("history", history_manager.clear),
-        ("stats", stats_manager.clear),
-        ("cache", translation_cache.clear),
-    ):
-        if getattr(request, name):
-            try:
-                clear()
-                if name == "history":
-                    clear_session_artifacts()
-                elif name == "cache":
-                    phrase_player.clear_audio_cache()
-                result[name] = True
-            except Exception:
-                logger.exception("Could not clear local {}", name)
-                result["errors"].append(name)
+    def _do_clear():
+        res = {"history": False, "recordings_deleted": 0, "stats": False, "cache": False, "errors": []}
+        for name, clear in (
+            ("history", history_manager.clear),
+            ("stats", stats_manager.clear),
+            ("cache", translation_cache.clear),
+        ):
+            if getattr(request, name):
+                try:
+                    clear()
+                    if name == "history":
+                        clear_session_artifacts()
+                    elif name == "cache":
+                        phrase_player.clear_audio_cache()
+                    res[name] = True
+                except Exception:
+                    logger.exception("Could not clear local {}", name)
+                    res["errors"].append(name)
 
-    if request.recordings:
-        try:
-            for path in audio_recorder.dir.glob("rec_*.wav"):
-                if path.is_file() and not path.is_symlink():
-                    if audio_recorder.delete_recording(path.name):
-                        result["recordings_deleted"] += 1
-                    elif "recordings" not in result["errors"]:
-                        result["errors"].append("recordings")
-        except OSError:
-            logger.exception("Could not enumerate local recordings")
-            if "recordings" not in result["errors"]:
-                result["errors"].append("recordings")
+        if request.recordings:
+            try:
+                for path in audio_recorder.dir.glob("rec_*.wav"):
+                    if path.is_file() and not path.is_symlink():
+                        if audio_recorder.delete_recording(path.name):
+                            res["recordings_deleted"] += 1
+                        elif "recordings" not in res["errors"]:
+                            res["errors"].append("recordings")
+            except OSError:
+                logger.exception("Could not enumerate local recordings")
+                if "recordings" not in res["errors"]:
+                    res["errors"].append("recordings")
+        return res
+
+    result = await asyncio.to_thread(_do_clear)
     return {"status": "partial" if result["errors"] else "ok", **result}
 
 
@@ -950,7 +976,7 @@ _retrying_translation_ids: set[int] = set()
 async def retry_history_translation(session_id: str, entry_id: int):
     from core.history import history_manager
     from core.mt_engine import mt_manager
-    entry = history_manager.get_session_entry(session_id, entry_id)
+    entry = await asyncio.to_thread(history_manager.get_session_entry, session_id, entry_id)
     if entry is None:
         return JSONResponse(status_code=404, content={"error": "History entry not found."})
     if entry.translated_text.strip():
@@ -970,10 +996,10 @@ async def retry_history_translation(session_id: str, entry_id: int):
                 raise RuntimeError("The translation model returned an empty result.")
         except Exception as exc:
             return JSONResponse(status_code=502, content={"error": redact_text(str(exc))})
-        if not history_manager.update_translation(entry_id, text):
+        if not await asyncio.to_thread(history_manager.update_translation, entry_id, text):
             return JSONResponse(status_code=500, content={"error": "Could not save translation; original text is retained."})
         from core.stats import stats_manager
-        stats_manager.record_mt(text)
+        await asyncio.to_thread(stats_manager.record_mt, text)
         return {"id": entry_id, "text": text}
     finally:
         _retrying_translation_ids.discard(entry_id)
@@ -998,7 +1024,7 @@ async def summarize_hist(d: dict):
     from core.history import history_manager
     from core.mt_engine import mt_manager
     sid = d.get("session_id", "")
-    entries = history_manager.get_by_session(sid) if sid else history_manager.get_recent(200)
+    entries = await asyncio.to_thread(history_manager.get_by_session if sid else history_manager.get_recent, sid or 200)
     lines = [e.translated_text or e.source_text for e in entries if (e.translated_text or e.source_text)]
     if not lines:
         return JSONResponse(status_code=404, content={"status": "error", "message": "No transcript for this session."})
@@ -1009,7 +1035,7 @@ async def summarize_hist(d: dict):
     try:
         from core.session_artifacts import set_summary as _persist_summary
         if sid:
-            _persist_summary(str(sid), summary, str(d.get("mode", "meeting")))
+            await asyncio.to_thread(_persist_summary, str(sid), summary, str(d.get("mode", "meeting")))
     except Exception as exc:
         logger.warning(f"persist summary failed: {exc}")
     return {"status": "ok", "summary": summary}
@@ -1023,7 +1049,7 @@ async def scene_pack(d: dict):
     from core.scenes import get_scene, normalize_scene
 
     sid = str(d.get("session_id", "") or "")
-    entries = history_manager.get_by_session(sid) if sid else history_manager.get_recent(200)
+    entries = await asyncio.to_thread(history_manager.get_by_session if sid else history_manager.get_recent, sid or 200)
     if not entries:
         return JSONResponse(status_code=404, content={"status": "error", "message": "No transcript for this session."})
 
@@ -1063,7 +1089,7 @@ async def scene_pack(d: dict):
         try:
             from core.session_artifacts import set_brief as _persist_brief
             if sid:
-                _persist_brief(sid, payload)
+                await asyncio.to_thread(_persist_brief, sid, payload)
         except Exception as exc:
             logger.warning(f"persist scene brief failed: {exc}")
         return {
@@ -1081,7 +1107,7 @@ async def scene_pack(d: dict):
     try:
         from core.session_artifacts import set_summary as _persist_summary
         if sid:
-            _persist_summary(sid, summary, str(scene["summary_mode"]))
+            await asyncio.to_thread(_persist_summary, sid, summary, str(scene["summary_mode"]))
     except Exception as exc:
         logger.warning(f"persist scene summary failed: {exc}")
     return {
@@ -1099,7 +1125,7 @@ async def meeting_brief(d: dict):
     from core.mt_engine import mt_manager
 
     sid = d.get("session_id", "")
-    entries = history_manager.get_by_session(sid) if sid else history_manager.get_recent(200)
+    entries = await asyncio.to_thread(history_manager.get_by_session if sid else history_manager.get_recent, sid or 200)
     lines = [
         f"[{entry.start_ms}] {entry.translated_text or entry.source_text}"
         for entry in entries
@@ -1129,7 +1155,7 @@ async def meeting_brief(d: dict):
     try:
         from core.session_artifacts import set_brief as _persist_brief
         if sid:
-            _persist_brief(str(sid), payload)
+            await asyncio.to_thread(_persist_brief, str(sid), payload)
     except Exception as exc:
         logger.warning(f"persist meeting brief failed: {exc}")
     return {"status": "ok", "brief": payload}
@@ -1211,7 +1237,7 @@ def session_transcript(session_id: str):
 async def insight_recommendation(d: dict):
     from core.mt_engine import mt_manager
 
-    _, transcript = session_transcript(d.get("session_id", ""))
+    _, transcript = await asyncio.to_thread(session_transcript, d.get("session_id", ""))
     if not transcript:
         return JSONResponse(status_code=404, content={"status": "error", "message": "No transcript for this session."})
     try:
@@ -1234,7 +1260,7 @@ async def generate_insight(d: dict):
     insight_type = d.get("type", "general")
     if insight_type not in INSIGHT_TYPES:
         return JSONResponse(status_code=400, content={"status": "error", "message": "Unsupported insight type."})
-    _, transcript = session_transcript(d.get("session_id", ""))
+    _, transcript = await asyncio.to_thread(session_transcript, d.get("session_id", ""))
     if not transcript:
         return JSONResponse(status_code=404, content={"status": "error", "message": "No transcript for this session."})
     custom_goal = str(d.get("custom_goal", "")).strip()[:500]
@@ -1291,7 +1317,7 @@ async def scene_export(d: dict):
     from core.scenes import get_scene, normalize_scene
 
     sid = str(d.get("session_id", "") or "")
-    entries = history_manager.get_by_session(sid) if sid else history_manager.get_recent(200)
+    entries = await asyncio.to_thread(history_manager.get_by_session if sid else history_manager.get_recent, sid or 200)
     if not entries:
         return JSONResponse(status_code=404, content={"status": "error", "message": "No transcript for this session."})
 
@@ -1762,34 +1788,65 @@ async def set_receive_playback(d: dict):
         settings.receive_tts_enabled = prev_enabled
         settings.receive_tts_output_device = prev_device
         return JSONResponse({"error": redact_text(str(exc))}, status_code=503)
-    save_settings()
+    await asyncio.to_thread(save_settings)
     return {
         "status": "ok",
         "enabled": settings.receive_tts_enabled,
         "output_device": settings.receive_tts_output_device,
     }
 
+
+_last_retention_cleanup: tuple[int, float] | None = None
+_RETENTION_CLEANUP_COOLDOWN_SEC = 60.0
+
+
+def _resolve_rec_size_bytes(rec) -> int:
+    size_bytes = getattr(rec, "size_bytes", None)
+    if isinstance(size_bytes, int) and size_bytes > 0:
+        return size_bytes
+    filepath = getattr(rec, "filepath", None)
+    if filepath and filepath.exists():
+        return filepath.stat().st_size
+    return int(size_bytes or 0)
+
+
 @app.get("/api/recordings")
 def list_recs(limit: int = 50, session_id: str = "", favorites_only: bool = False):
+    global _last_retention_cleanup
     from core.recorder import audio_recorder
-    # Best-effort retention purge (does not fail the list)
+    # Best-effort retention purge with cooldown so rapid list refreshes do not rescan all WAV headers.
     try:
-        days = int(getattr(settings, "recordings_retention_days", 0) or 0)
+        days = int(getattr(settings, "recordings_retention_days", 7) or 0)
         if days > 0:
-            cleanup_recordings({"days": days})
+            now = time.monotonic()
+            if (
+                _last_retention_cleanup is None
+                or _last_retention_cleanup[0] != days
+                or (now - _last_retention_cleanup[1]) >= _RETENTION_CLEANUP_COOLDOWN_SEC
+            ):
+                cleanup_recordings({"days": days})
+                _last_retention_cleanup = (days, now)
     except Exception as exc:
         logger.warning(f"recordings retention cleanup skipped: {exc}")
-    return [{"filename": r.filename, "duration": round(r.duration, 1), "sample_rate": r.sample_rate,
-             "display_name": r.display_name,
-             "favorite": r.favorite,
-             "recording_type": r.recording_type, "created_at": r.created_at.isoformat(),
-             "session_id": getattr(r, "session_id", "") or "",
-             "size_bytes": r.filepath.stat().st_size if r.filepath.exists() else 0,
-             "suspect": bool(
-                 (getattr(r, "duration", 0) or 0) <= 0.05
-                 or (r.filepath.exists() and r.filepath.stat().st_size < 44)
-             )}
-            for r in audio_recorder.get_recordings(limit, session_id=session_id or None, favorites_only=favorites_only)]
+    rows = []
+    for r in audio_recorder.get_recordings(limit, session_id=session_id or None, favorites_only=favorites_only):
+        size_bytes = _resolve_rec_size_bytes(r)
+        rows.append({
+            "filename": r.filename,
+            "duration": round(r.duration, 1),
+            "sample_rate": r.sample_rate,
+            "display_name": r.display_name,
+            "favorite": r.favorite,
+            "recording_type": r.recording_type,
+            "created_at": r.created_at.isoformat(),
+            "session_id": getattr(r, "session_id", "") or "",
+            "size_bytes": size_bytes,
+            "suspect": bool(
+                (getattr(r, "duration", 0) or 0) <= 0.05
+                or size_bytes < 44
+            ),
+        })
+    return rows
 
 
 @app.get("/api/recordings/dir")
@@ -1973,7 +2030,7 @@ def cleanup_recordings(d: dict = None):
         except Exception:
             days = 0
     if days <= 0:
-        days = int(getattr(settings, "recordings_retention_days", 0) or 0)
+        days = int(getattr(settings, "recordings_retention_days", 7) or 0)
     if days <= 0:
         return {"status": "ok", "deleted": 0, "message": "retention disabled"}
     cutoff = datetime.now() - timedelta(days=days)
@@ -2117,6 +2174,10 @@ async def ws_stream(ws: WebSocket):
                     else:
                         await translation_manager.start_send(
                             settings.last_send_source_lang, settings.last_send_target_lang)
+                    send_status("send")
+                elif cmd == "stop_all":
+                    await translation_manager.stop_all()
+                    send_status("receive")
                     send_status("send")
                 elif cmd == "toggle_all":
                     if translation_manager.receive_pipeline or translation_manager.send_microphone_running:

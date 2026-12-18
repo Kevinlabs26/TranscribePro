@@ -1,5 +1,6 @@
 """FastAPI router exposing isolated Phrasebook endpoints under /api/phrases."""
 
+import asyncio
 import re
 import time
 from typing import Optional
@@ -19,7 +20,7 @@ from core.phrases.io_codec import (
     parse_phrases_import,
 )
 from core.phrases.player import phrase_player
-from core.phrases.store import phrase_store
+from core.phrases.store import MAX_PHRASE_TEXT_CHARS, phrase_store
 
 router = APIRouter(prefix="/api/phrases", tags=["phrases"])
 
@@ -199,8 +200,8 @@ async def translate_phrase(d: dict):
     target_lang = str((d or {}).get("target_lang") or "fr").strip() or "fr"
     if not source_text:
         return JSONResponse({"error": "source_text is required."}, status_code=422)
-    if len(source_text) > 1000:
-        return JSONResponse({"error": "source_text exceeds 1000 characters."}, status_code=422)
+    if len(source_text) > MAX_PHRASE_TEXT_CHARS:
+        return JSONResponse({"error": f"source_text exceeds {MAX_PHRASE_TEXT_CHARS} characters."}, status_code=422)
     try:
         if not settings.offline_mode and settings.live_speech_mode == "gemini_live":
             api_key = resolve_gemini_api_key(settings)
@@ -213,8 +214,13 @@ async def translate_phrase(d: dict):
             if not translated:
                 return JSONResponse({"error": "Translation returned empty text."}, status_code=502)
             if wav_bytes:
-                phrase_player.store_cached_audio(
-                    "gemini_live", settings.gemini_live_voice or "default", target_lang, translated, wav_bytes
+                await asyncio.to_thread(
+                    phrase_player.store_cached_audio,
+                    "gemini_live",
+                    settings.gemini_live_voice or "default",
+                    target_lang,
+                    translated,
+                    wav_bytes,
                 )
             return {"translated_text": translated, "provider": "gemini_live"}
 
@@ -230,7 +236,7 @@ async def translate_phrase(d: dict):
 
 @router.post("/{phrase_id}/play")
 async def play_phrase(phrase_id: int, d: Optional[dict] = None):
-    phrase = phrase_store.get_phrase(phrase_id)
+    phrase = await asyncio.to_thread(phrase_store.get_phrase, phrase_id)
     if phrase is None:
         return JSONResponse({"error": "Phrase not found."}, status_code=404)
     body = d or {}
@@ -247,7 +253,7 @@ async def play_phrase(phrase_id: int, d: Optional[dict] = None):
             phrase, mode=mode, output_device=output_device, interrupt=interrupt, force_refresh=force_refresh
         )
         if mode == "send":
-            phrase_store.increment_use_count(phrase_id)
+            await asyncio.to_thread(phrase_store.increment_use_count, phrase_id)
         return res
     except (AudioDeviceError, VirtualCableUnavailable) as exc:
         return JSONResponse({"error": redact_text(str(exc))}, status_code=409)

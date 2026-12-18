@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import React, { useDeferredValue, useMemo, useState } from 'react'
+import { FixedSizeList, type ListChildComponentProps } from 'react-window'
 import { useTranslation } from '../i18n'
 import type { ProviderModel, ProviderModelType } from '../types'
 import { isLiveSpeechModel } from '../shared/providerPresets'
 import { CloseIcon } from './Icons'
+
+const VIRTUALIZE_THRESHOLD = 40
 
 interface ProviderModelPickerProps {
   discoveredModels: string[]
@@ -12,24 +15,70 @@ interface ProviderModelPickerProps {
   onClose: () => void
 }
 
-export function ProviderModelPicker({
+interface VirtualModelRowData {
+  models: string[]
+  existingNames: Set<string>
+  onSelectModel: (modelName: string) => void
+}
+
+const VirtualModelRow: React.FC<ListChildComponentProps<VirtualModelRowData>> = ({
+  index,
+  style,
+  data,
+}) => {
+  const modelId = data.models[index]
+  const alreadyAdded = data.existingNames.has(modelId)
+  return (
+    <div style={{ ...style, paddingBottom: 4 }}>
+      <button
+        type="button"
+        className="model-picker-item"
+        style={{ width: '100%', justifyContent: 'space-between' }}
+        disabled={alreadyAdded}
+        onClick={() => data.onSelectModel(modelId)}
+        title={modelId}
+      >
+        <code>{modelId}</code>
+        <span>{alreadyAdded ? '✓' : '+'}</span>
+      </button>
+    </div>
+  )
+}
+
+export const ProviderModelPicker: React.FC<ProviderModelPickerProps> = React.memo(({
   discoveredModels,
   existingModels,
   targetType,
   onSelectModel,
   onClose,
-}: ProviderModelPickerProps) {
+}) => {
   const { t } = useTranslation()
   const [filterText, setFilterText] = useState('')
-  const query = filterText.trim().toLowerCase()
-  const baseModels = targetType === 'tts'
-    ? discoveredModels.filter((modelId) => !isLiveSpeechModel(modelId))
-    : discoveredModels
-  const visibleModels = query
-    ? baseModels.filter((modelId) => modelId.toLowerCase().includes(query))
-    : baseModels
-  const existingNames = new Set(
-    existingModels.filter((model) => model.type === targetType).map((model) => model.name.trim()),
+  const deferredFilter = useDeferredValue(filterText)
+  const query = deferredFilter.trim().toLowerCase()
+
+  const baseModels = useMemo(
+    () => (targetType === 'tts'
+      ? discoveredModels.filter((modelId) => !isLiveSpeechModel(modelId))
+      : discoveredModels),
+    [discoveredModels, targetType],
+  )
+
+  const visibleModels = useMemo(
+    () => (query ? baseModels.filter((modelId) => modelId.toLowerCase().includes(query)) : baseModels),
+    [baseModels, query],
+  )
+
+  const existingNames = useMemo(
+    () => new Set(
+      existingModels.filter((model) => model.type === targetType).map((model) => model.name.trim()),
+    ),
+    [existingModels, targetType],
+  )
+
+  const itemData = useMemo<VirtualModelRowData>(
+    () => ({ models: visibleModels, existingNames, onSelectModel }),
+    [visibleModels, existingNames, onSelectModel],
   )
 
   return (
@@ -56,24 +105,37 @@ export function ProviderModelPicker({
           <CloseIcon size={12} />
         </button>
       </div>
-      <div className="model-picker-list">
-        {visibleModels.map((modelId) => {
-          const alreadyAdded = existingNames.has(modelId)
-          return (
-            <button
-              key={modelId}
-              type="button"
-              className="model-picker-item"
-              disabled={alreadyAdded}
-              onClick={() => onSelectModel(modelId)}
-              title={modelId}
-            >
-              <code>{modelId}</code>
-              <span>{alreadyAdded ? '✓' : '+'}</span>
-            </button>
-          )
-        })}
-      </div>
+      {visibleModels.length > VIRTUALIZE_THRESHOLD ? (
+        <FixedSizeList
+          height={180}
+          width="100%"
+          itemCount={visibleModels.length}
+          itemSize={32}
+          overscanCount={6}
+          itemData={itemData}
+        >
+          {VirtualModelRow}
+        </FixedSizeList>
+      ) : (
+        <div className="model-picker-list">
+          {visibleModels.map((modelId) => {
+            const alreadyAdded = existingNames.has(modelId)
+            return (
+              <button
+                key={modelId}
+                type="button"
+                className="model-picker-item"
+                disabled={alreadyAdded}
+                onClick={() => onSelectModel(modelId)}
+                title={modelId}
+              >
+                <code>{modelId}</code>
+                <span>{alreadyAdded ? '✓' : '+'}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
-}
+})

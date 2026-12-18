@@ -11,6 +11,7 @@ from config import DATA_DIR
 from core.phrases.batch_ops import batch_delete_phrase_rows, batch_update_phrase_rows
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+MAX_PHRASE_TEXT_CHARS = 2000
 
 
 def _clean_text(value: Any, max_len: int) -> str:
@@ -208,8 +209,8 @@ class PhraseStore:
         return self._row_dict(row) if row else None
 
     def create_phrase(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        source = _clean_text(payload.get("source_text"), 500)
-        target = _clean_text(payload.get("target_text"), 500)
+        source = _clean_text(payload.get("source_text"), MAX_PHRASE_TEXT_CHARS)
+        target = _clean_text(payload.get("target_text"), MAX_PHRASE_TEXT_CHARS)
         if not source and not target:
             raise ValueError("Source or target text is required.")
         cat_id = payload.get("category_id")
@@ -237,8 +238,8 @@ class PhraseStore:
             return None
         cat_raw = payload.get("category_id", current["category_id"])
         cat_id = int(cat_raw) if cat_raw not in (None, "", 0) else None
-        source = _clean_text(payload.get("source_text", current["source_text"]), 500)
-        target = _clean_text(payload.get("target_text", current["target_text"]), 500)
+        source = _clean_text(payload.get("source_text", current["source_text"]), MAX_PHRASE_TEXT_CHARS)
+        target = _clean_text(payload.get("target_text", current["target_text"]), MAX_PHRASE_TEXT_CHARS)
         if not source and not target:
             raise ValueError("Source or target text is required.")
         step = _clean_text(payload.get("step_group", current["step_group"]), 80)

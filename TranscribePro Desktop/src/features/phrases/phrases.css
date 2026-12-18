@@ -194,6 +194,8 @@ textarea.ph-input { height: auto; resize: vertical; font-family: inherit; }
 .ph-modal { width: min(500px, 100%); background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--r-md); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .ph-modal h3 { margin: 0; font-size: 15px; }
 .ph-modal label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.ph-label-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ph-char-count { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .ph-modal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .ph-translate-bar, .ph-modal-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ph-modal-footer { justify-content: flex-end; padding-top: 4px; }

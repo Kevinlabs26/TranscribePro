@@ -101,7 +101,7 @@ export class PhraseWindowManager {
       show: false,
       frame: false,
       alwaysOnTop: this._alwaysOnTop,
-      backgroundColor: '#0b1120',
+      backgroundColor: '#f8fafc',
       title: 'TranscribePro · Phrasebook',
       icon: resolveWindowIcon(),
       webPreferences: {

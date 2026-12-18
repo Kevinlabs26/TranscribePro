@@ -11,6 +11,7 @@ import {
   app,
   BrowserWindow,
   Menu,
+  Notification,
   ipcMain,
   shell,
   dialog,
@@ -26,6 +27,8 @@ import { trayManager } from './tray'
 import { hotkeyManager } from './hotkeys'
 import { subtitleWindowManager } from './subtitle-window'
 import { phraseWindowManager } from './phrase-window'
+import { recordingIndicatorWindowManager } from './recording-indicator-window'
+import { desktopToastWindowManager } from './desktop-toast-window'
 import { setupAutoUpdater } from './updater'
 import { getCompletedUpdate, recordLaunchedVersion } from './update-completion'
 import {
@@ -49,6 +52,9 @@ const dataDir = dataDirOverride ? path.resolve(dataDirOverride) : defaultDataDir
 fs.mkdirSync(dataDir, { recursive: true })
 app.setPath('userData', dataDir)
 app.setName(APP_DISPLAY_NAME)
+if (process.platform === 'win32') {
+  app.setAppUserModelId(app.isPackaged ? 'com.transcribepro.desktop' : APP_DISPLAY_NAME)
+}
 applyStartupGpuFallback(dataDir)
 
 // Keep one Electron main process in both packaged and development builds.
@@ -106,7 +112,7 @@ function createMainWindow(): void {
     minHeight: 640,
     show: false,
     frame: false,
-    backgroundColor: '#0b1120',
+    backgroundColor: '#f8fafc',
     title: APP_DISPLAY_NAME,
     icon: resolveAppIcon(),
     webPreferences: {
@@ -126,6 +132,22 @@ function createMainWindow(): void {
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
   })
+
+  const syncBackgroundState = () => {
+    const isBackgrounded =
+      !mainWindow
+      || mainWindow.isDestroyed()
+      || !mainWindow.isVisible()
+      || mainWindow.isMinimized()
+      || !mainWindow.isFocused()
+    recordingIndicatorWindowManager.setMainWindowBackgrounded(isBackgrounded)
+  }
+  mainWindow.on('blur', syncBackgroundState)
+  mainWindow.on('minimize', syncBackgroundState)
+  mainWindow.on('hide', syncBackgroundState)
+  mainWindow.on('focus', syncBackgroundState)
+  mainWindow.on('show', syncBackgroundState)
+  mainWindow.on('restore', syncBackgroundState)
 
   // DevTools are noisy in Electron; opt in when debugging renderer issues.
   if (!app.isPackaged && process.env.ELECTRON_OPEN_DEVTOOLS === '1') {
@@ -150,6 +172,7 @@ function createMainWindow(): void {
   mainWindow.on('closed', () => {
     subtitleWindowManager.destroy()
     phraseWindowManager.destroy()
+    recordingIndicatorWindowManager.destroy()
     mainWindow = null
   })
 
@@ -181,8 +204,11 @@ function setupIPC(): void {
  // ( → )
   ipcMain.on('translation-status', (event, isReceiving: boolean, isSending: boolean) => {
     if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return
-    translationActive = isReceiving === true || isSending === true
-    trayManager.updateStatus(isReceiving, isSending)
+    const receiving = isReceiving === true
+    const sending = isSending === true
+    translationActive = receiving || sending
+    trayManager.updateStatus(receiving, sending)
+    recordingIndicatorWindowManager.updateStatus(receiving, sending)
   })
 
   // Route standard window chrome controls to whichever trusted window sent the event.
@@ -268,6 +294,56 @@ function setupIPC(): void {
     )
     if (targetWin) {
       targetWin.webContents.send('subtitle-settings-request', data)
+    }
+  })
+
+  // Show a non-intrusive branded OS toast in the computer bottom-right corner without stealing focus.
+  ipcMain.on('show-system-notification', (event, payload: { title?: string; body?: string; theme?: 'light' | 'dark' }) => {
+    if (!isTrustedWindowSender(event)) return
+    const safeTitle = String(payload?.title || APP_DISPLAY_NAME).replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 120)
+    const safeBody = String(payload?.body || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 300)
+    if (!safeBody) return
+    try {
+      desktopToastWindowManager.show({
+        title: safeTitle || APP_DISPLAY_NAME,
+        body: safeBody,
+        theme: payload?.theme === 'dark' ? 'dark' : 'light',
+      })
+    } catch (err) {
+      logger.debug(`Desktop toast skipped: ${err}`)
+      if (Notification.isSupported()) {
+        new Notification({ title: safeTitle || APP_DISPLAY_NAME, body: safeBody, icon: resolveAppIcon() }).show()
+      }
+    }
+  })
+
+  ipcMain.on('dismiss-desktop-toast', (event) => {
+    if (desktopToastWindowManager.owns(event.sender)) {
+      desktopToastWindowManager.hide()
+    }
+  })
+
+  ipcMain.on('recording-indicator-enabled', (event, enabled: boolean) => {
+    if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return
+    if (typeof enabled === 'boolean') recordingIndicatorWindowManager.setEnabled(enabled)
+  })
+  ipcMain.on('recording-indicator-ready', (event) => {
+    if (isTrustedWindowSender(event) && recordingIndicatorWindowManager.owns(event.sender)) {
+      recordingIndicatorWindowManager.sendCurrentStatus()
+    }
+  })
+  ipcMain.on('recording-indicator-stop', (event) => {
+    if (!isTrustedWindowSender(event) || !recordingIndicatorWindowManager.owns(event.sender)) return
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('tray-action', 'stop_all')
+    }
+  })
+  ipcMain.on('focus-main-window', (event) => {
+    if (!isTrustedWindowSender(event) || !recordingIndicatorWindowManager.owns(event.sender)) return
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
     }
   })
 
@@ -445,6 +521,7 @@ app.on('before-quit', (event) => {
  // Close
   subtitleWindowManager.destroy()
   phraseWindowManager.destroy()
+  desktopToastWindowManager.destroy()
 
   // Stop Python Daemon
   await pythonDaemon.stop()

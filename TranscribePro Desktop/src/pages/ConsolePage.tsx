@@ -6,7 +6,7 @@
  * 2. SubtitlePanel — (to accommodate)
  */
 
-import React, { useState, useCallback, useEffect, useRef } from 'react'
+import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { SubtitlePanel } from '../components/SubtitlePanel'
 import { api } from '../api/client'
@@ -26,7 +26,8 @@ import { VolumeMeter } from '../components/VolumeMeter'
 import { PhraseDrawer } from '../features/phrases/PhraseDrawer'
 import { classifyError, isRecoveredByTranslation } from '../shared/errorMap'
 import { countRealSubtitles, resolveResumeActionMode, type ResumableSession } from '../shared/sessionResume'
-import { shouldWarnReceiveLoopback } from '../shared/receivePlayback'
+import { shouldWarnReceiveLoopback, buildReceiveOutputOptions } from '../shared/receivePlayback'
+import { extractDeviceDisplayName, resolvePersistedDevice } from '../shared/audioDeviceMatch'
 import { shouldSubmitTypedSpeechKey } from '../shared/typedSpeechKey'
 
 interface ConsolePageProps {
@@ -48,6 +49,30 @@ const DEFAULT_ROUTES = {
   send: { source: 'zh', target: 'en', device: 'mic:default' },
 }
 const MAX_TYPED_SPEECH_CHARS = 500
+
+function areLabeledOptionsEqual(
+  a: { label: string; val: string }[],
+  b: { label: string; val: string }[],
+): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].val !== b[i].val || a[i].label !== b[i].label) return false
+  }
+  return true
+}
+
+function areNamedItemsEqual<T extends Record<string, string | number>>(
+  a: T[],
+  b: T[],
+  k1: keyof T,
+  k2: keyof T,
+): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i][k1] !== b[i][k1] || a[i][k2] !== b[i][k2]) return false
+  }
+  return true
+}
 const TYPED_ERRORS: Record<string, string> = {
   typed_invalid_text: 'console.typed_invalid_text',
   typed_queue_full: 'console.typed_queue_full',
@@ -63,8 +88,8 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const status = streamStatus[streamType]
-  const sourceLangOptions = languageOptions(t, { includeAuto: true })
-  const targetLangOptions = languageOptions(t, { includeAuto: false })
+  const sourceLangOptions = useMemo(() => languageOptions(t, { includeAuto: true }), [t])
+  const targetLangOptions = useMemo(() => languageOptions(t, { includeAuto: false }), [t])
  // 
   const [recvDevices, setRecvDevices] = useState<{ label: string; val: string }[]>([])
   const [macAudio, setMacAudio] = useState(false)
@@ -76,6 +101,13 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const [receiveTtsVolume, setReceiveTtsVolume] = useState(70)
   const [routes, setRoutes] = useState(DEFAULT_ROUTES)
   const [routesReady, setRoutesReady] = useState(false)
+  const [devicesLoaded, setDevicesLoaded] = useState(false)
+  const savedDeviceMetaRef = useRef({
+    receiveName: '',
+    sendInputName: '',
+    sendOutputName: '',
+    receiveTtsName: '',
+  })
   const { source: languageSource, target: languageTarget, device: selectedDevice } = routes[streamType]
   const updateRoute = (patch: Partial<(typeof routes)[Direction]>) =>
     setRoutes(current => ({ ...current, [streamType]: { ...current[streamType], ...patch } }))
@@ -88,6 +120,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const [testingOutput, setTestingOutput] = useState(false)
   const [typedOpen, setTypedOpen] = useState(false)
   const [phraseDrawerOpen, setPhraseDrawerOpen] = useState(false)
+  const closePhraseDrawer = useCallback(() => setPhraseDrawerOpen(false), [])
   const [typedDraft, setTypedDraft] = useState('')
   const [typedSubmitting, setTypedSubmitting] = useState(false)
   const [typedAccepted, setTypedAccepted] = useState(false)
@@ -194,12 +227,12 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           if (dev.id !== 'system:default') recv.push({ label: `🖥 ${dev.name}`, val: dev.id })
         for (const mic of d.microphones)
           recv.push({ label: `🎤 ${mic.name}`, val: `mic:${mic.id}` })
-        setRecvDevices(recv)
+        setRecvDevices((prev) => (areLabeledOptionsEqual(prev, recv) ? prev : recv))
 
         const send: { label: string; val: string }[] = [{ label: t('receive.device_default_mic', 'Default Microphone'), val: 'mic:default' }]
         for (const mic of d.microphones)
           if (!mic.is_loopback) send.push({ label: mic.name, val: `mic:${mic.id}` })
-        setSendDevices(send)
+        setSendDevices((prev) => (areLabeledOptionsEqual(prev, send) ? prev : send))
 
         const outputs = [
           { label: t('console.output_auto', 'Auto · Prefer virtual cable'), val: 'default' },
@@ -211,8 +244,13 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         for (const output of devices) {
           if (output.id !== 'vb-cable') outputs.push({ label: output.name, val: output.id })
         }
-        setOutputDevices(mac ? [{ label: 'BlackHole 2ch', val: 'vb-cable' }] : outputs)
-        setReceiveOutputDevices(d.receive_outputs || [])
+        const nextOutputs = mac ? [{ label: 'BlackHole 2ch', val: 'vb-cable' }] : outputs
+        setOutputDevices((prev) => (areLabeledOptionsEqual(prev, nextOutputs) ? prev : nextOutputs))
+        const nextRecvOutputs = d.receive_outputs || []
+        setReceiveOutputDevices((prev) => (
+          areNamedItemsEqual(prev, nextRecvOutputs, 'id', 'name') ? prev : nextRecvOutputs
+        ))
+        setDevicesLoaded(true)
       } catch {}
     }
     load()
@@ -240,7 +278,12 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       if (detail.scene) setActiveScene(getScene(detail.scene).id)
       if (detail.source_lang) setLanguageSource(detail.source_lang)
       if (detail.target_lang) setLanguageTarget(detail.target_lang)
-      if (detail.device_id && streamType === 'receive') setSelectedDevice(detail.device_id)
+      if (detail.device_id && streamType === 'receive') {
+        const nextName = extractDeviceDisplayName(recvDevices, detail.device_id)
+        savedDeviceMetaRef.current.receiveName = nextName
+        setSelectedDevice(detail.device_id)
+        saveSendRoute({ last_receive_device: detail.device_id, last_receive_device_name: nextName })
+      }
       const shouldStartReceive = detail.start_receive && streamType === 'receive' && !status.running
       const shouldStartSend = detail.start_send && streamType === 'send' && !status.running
       if (shouldStartReceive || shouldStartSend) {
@@ -249,9 +292,11 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           setPending(true)
           window.dispatchEvent(new CustomEvent('subtitle-clear', { detail: { direction: streamType } }))
           if (shouldStartReceive) {
+            const receiveName = detail.device_id ? extractDeviceDisplayName(recvDevices, detail.device_id) : undefined
             api.updateSettings({
               last_receive_source_lang: detail.source_lang,
               last_receive_target_lang: detail.target_lang,
+              ...(detail.device_id ? { last_receive_device: detail.device_id, last_receive_device_name: receiveName } : {}),
             }).catch(() => {})
             sendCommand({
               command: 'start_receive',
@@ -260,10 +305,13 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
               device_id: detail.device_id,
             })
           } else {
+            const isMic = Boolean(detail.device_id?.startsWith('mic:'))
+            const sendInputName = isMic && detail.device_id ? extractDeviceDisplayName(sendDevices, detail.device_id) : undefined
             api.updateSettings({
               last_send_source_lang: detail.source_lang,
               last_send_target_lang: detail.target_lang,
-              last_send_input_device: detail.device_id?.startsWith('mic:') ? detail.device_id : undefined,
+              last_send_input_device: isMic ? detail.device_id : undefined,
+              ...(isMic ? { last_send_input_device_name: sendInputName } : {}),
             }).catch(() => {})
             sendCommand({
               command: 'start_send',
@@ -283,7 +331,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
     api.getProcesses()
       .then((info) => {
         const list = info.processes || []
-        setProcesses(list)
+        setProcesses((prev) => (areNamedItemsEqual(prev, list, 'pid', 'name') ? prev : list))
         setProcessHelperOk(info.helper_ok !== false)
         setProcessListSource(info.source || 'none')
       })
@@ -439,13 +487,23 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
 
   const startStream = async (direction: Direction, opts?: { resumeSessionId?: string }) => {
     const { source, target, device } = routes[direction]
+    const effectiveSendOutput = macAudio ? 'vb-cable' : selectedOutputDevice
+    const sendInputName = device.startsWith('mic:') ? extractDeviceDisplayName(sendDevices, device) : undefined
+    const sendOutputName = macAudio ? '' : extractDeviceDisplayName(outputDevices, effectiveSendOutput)
+    const receiveName = extractDeviceDisplayName(recvDevices, device)
+    const receiveTtsOutputName = extractDeviceDisplayName(
+      buildReceiveOutputOptions(receiveOutputDevices, 'system'),
+      receiveTtsOutputDevice,
+    )
     if (direction === 'send' && !transcribeOnly) {
       setTtsMuted(false)
       await api.updateSettings({
         last_send_source_lang: source,
         last_send_target_lang: target,
         last_send_input_device: device.startsWith('mic:') ? device : undefined,
-        last_send_output_device: macAudio ? 'vb-cable' : selectedOutputDevice,
+        ...(sendInputName !== undefined ? { last_send_input_device_name: sendInputName } : {}),
+        last_send_output_device: effectiveSendOutput,
+        last_send_output_device_name: sendOutputName,
         last_send_transcribe_only: transcribeOnly,
         tts_mute: false,
       }).catch((error: Error) => pushToast({
@@ -457,13 +515,18 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         ? {
             last_receive_source_lang: source,
             last_receive_target_lang: target,
+            last_receive_device: device,
+            last_receive_device_name: receiveName,
             receive_tts_enabled: receiveTtsEnabled,
             receive_tts_output_device: receiveTtsOutputDevice,
+            receive_tts_output_device_name: receiveTtsOutputName,
           }
         : {
             last_send_source_lang: source, last_send_target_lang: target,
             last_send_input_device: device.startsWith('mic:') ? device : undefined,
-            last_send_output_device: macAudio ? 'vb-cable' : selectedOutputDevice,
+            ...(sendInputName !== undefined ? { last_send_input_device_name: sendInputName } : {}),
+            last_send_output_device: effectiveSendOutput,
+            last_send_output_device_name: sendOutputName,
             last_send_transcribe_only: transcribeOnly,
           }
       ).catch((error: Error) => pushToast({
@@ -523,9 +586,16 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       api.getSettings().then((saved) => {
         if (!active) return
         setActiveScene(getScene(saved.active_scene).id)
+        savedDeviceMetaRef.current = {
+          receiveName: saved.last_receive_device_name || '',
+          sendInputName: saved.last_send_input_device_name || '',
+          sendOutputName: saved.last_send_output_device_name || '',
+          receiveTtsName: saved.receive_tts_output_device_name || '',
+        }
         setRoutes(current => ({
           receive: {
             ...current.receive,
+            device: saved.last_receive_device || current.receive.device,
             ...(saved.remember_language && {
               source: saved.last_receive_source_lang || current.receive.source,
               target: saved.last_receive_target_lang || current.receive.target,
@@ -559,6 +629,59 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       window.clearTimeout(retry)
     }
   }, [])
+
+  // Reconcile persisted device selections against live OS device indices once both load.
+  useEffect(() => {
+    if (!routesReady || !devicesLoaded) return
+    const patch: Partial<AppSettings> = {}
+    const meta = savedDeviceMetaRef.current
+
+    const syncSlot = (
+      currentVal: string,
+      metaKey: keyof typeof meta,
+      options: { label: string; val: string }[],
+      fallbackVal: string,
+      idField: keyof AppSettings,
+      nameField: keyof AppSettings,
+      applyVal: (nextVal: string) => void,
+    ) => {
+      if (options.length === 0) return
+      const resolved = resolvePersistedDevice(currentVal, meta[metaKey], options, fallbackVal)
+      const resolvedName = extractDeviceDisplayName(options, resolved.val)
+      if (resolved.val !== currentVal) applyVal(resolved.val)
+      if (resolved.remapped || (resolvedName && resolvedName !== meta[metaKey])) {
+        meta[metaKey] = resolvedName
+        patch[idField] = resolved.val as any
+        patch[nameField] = resolvedName as any
+      }
+    }
+
+    if (!streamStatus.receive.running) {
+      syncSlot(routes.receive.device, 'receiveName', recvDevices, 'system:default',
+        'last_receive_device', 'last_receive_device_name',
+        (v) => setRoutes((prev) => prev.receive.device === v ? prev : { ...prev, receive: { ...prev.receive, device: v } }))
+      const recvOutOpts = buildReceiveOutputOptions(receiveOutputDevices, 'system')
+      syncSlot(receiveTtsOutputDevice, 'receiveTtsName', recvOutOpts, 'system',
+        'receive_tts_output_device', 'receive_tts_output_device_name', setReceiveTtsOutputDevice)
+    }
+    if (!streamStatus.send.running) {
+      if (!routes.send.device.startsWith('app:')) {
+        syncSlot(routes.send.device, 'sendInputName', sendDevices, 'mic:default',
+          'last_send_input_device', 'last_send_input_device_name',
+          (v) => setRoutes((prev) => prev.send.device === v ? prev : { ...prev, send: { ...prev.send, device: v } }))
+      }
+      if (!macAudio) {
+        syncSlot(selectedOutputDevice, 'sendOutputName', outputDevices, 'default',
+          'last_send_output_device', 'last_send_output_device_name', setSelectedOutputDevice)
+      }
+    }
+
+    if (Object.keys(patch).length > 0) void api.updateSettings(patch).catch(() => {})
+  }, [
+    routesReady, devicesLoaded, recvDevices, sendDevices, outputDevices, receiveOutputDevices,
+    macAudio, streamStatus.receive.running, streamStatus.send.running,
+    routes.receive.device, routes.send.device, selectedOutputDevice, receiveTtsOutputDevice,
+  ])
 
   const applyScene = useCallback(async (sceneId: SceneId) => {
     if (status.running) return
@@ -694,10 +817,21 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
     return statusText
   }
 
-  const renderStreamControl = (direction: Direction) => {
+  const toggleRef = useRef(toggle)
+  toggleRef.current = toggle
+  const startWithModeRef = useRef(startWithMode)
+  startWithModeRef.current = startWithMode
+  const cancelSpeechRef = useRef(cancelSpeech)
+  cancelSpeechRef.current = cancelSpeech
+  const resumeModeForRef = useRef(resumeModeFor)
+  resumeModeForRef.current = resumeModeFor
+  const streamBusyRef = useRef(streamBusy)
+  streamBusyRef.current = streamBusy
+
+  const buildSplitStreamControl = useCallback((direction: Direction) => {
     const stream = streamStatus[direction]
     const busy = pendingStreams[direction] || stream.status === 'Stopping'
-    const dirResumeMode = resumeModeFor(direction)
+    const dirResumeMode = resumeModeForRef.current(direction)
     const resumeActionLabel = direction === 'receive'
       ? t('console.receive_resume', 'Resume listening')
       : t('console.send_resume', 'Resume speaking')
@@ -721,15 +855,15 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       <>
         <div className="sp-stream-control">
           <button type="button" className={`stb-btn sp-stream-button ${stream.running ? 'is-stop' : 'is-start'}`}
-            onClick={() => toggle(direction)} disabled={streamBusy(direction)} aria-label={action} title={action}>
+            onClick={() => toggleRef.current(direction)} disabled={streamBusyRef.current(direction)} aria-label={action} title={action}>
             {stream.running ? <StopIcon size={12} /> : <PlayIcon size={12} />}
           </button>
           {!stream.running && !busy && dirResumeMode !== 'fresh' && (
             <button
               type="button"
               className="stb-btn"
-              disabled={streamBusy(direction)}
-              onClick={() => startWithMode(direction, dirResumeMode === 'new_primary')}
+              disabled={streamBusyRef.current(direction)}
+              onClick={() => startWithModeRef.current(direction, dirResumeMode === 'new_primary')}
             >
               {dirResumeMode === 'resume_primary'
                 ? t('console.start_new_session', 'New session')
@@ -743,14 +877,48 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           {stream.running && <VolumeMeter direction={direction} active={stream.running} />}
         </div>
         {direction === 'send' && canCancelSpeech && (
-          <button type="button" className="ctrl-scene-chip" onClick={cancelSpeech}>
+          <button type="button" className="ctrl-scene-chip" onClick={() => cancelSpeechRef.current()}>
             {t('console.speech_cancel', 'Stop playback now')}
           </button>
         )}
         {detail && <div className="sp-stream-detail">{detail}</div>}
       </>
     )
-  }
+  }, [streamStatus, pendingStreams, streamErrors, streamType, cableWarning, speechOutput?.pending, canCancelSpeech, t])
+
+  const receiveResumeMode = resumeModeFor('receive')
+  const sendResumeMode = resumeModeFor('send')
+
+  const receiveStreamControl = useMemo(
+    () => (subtitleSplitView ? buildSplitStreamControl('receive') : undefined),
+    // Rebuild only when receive-relevant stream controls change.
+    [
+      subtitleSplitView,
+      streamStatus.receive,
+      pendingStreams.receive,
+      streamErrors.receive,
+      receiveResumeMode,
+      streamType,
+      t,
+      buildSplitStreamControl,
+    ],
+  )
+  const sendStreamControl = useMemo(
+    () => (subtitleSplitView ? buildSplitStreamControl('send') : undefined),
+    [
+      subtitleSplitView,
+      streamStatus.send,
+      pendingStreams.send,
+      streamErrors.send,
+      sendResumeMode,
+      streamType,
+      cableWarning,
+      canCancelSpeech,
+      speechOutput?.pending,
+      t,
+      buildSplitStreamControl,
+    ],
+  )
 
   return (
     <div className="console-page">
@@ -964,7 +1132,13 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           <div className="ctrl-row ctrl-row--devices" style={{ flexWrap: 'wrap', gap: 12 }}>
             <div className="ctrl-field">
               <span className="ctrl-label">{t('receive.device_label', 'Device')}</span>
-              <select className="ctrl-select ctrl-select--compact" value={selectedDevice} onChange={(e) => setSelectedDevice(e.target.value)} disabled={running}>
+              <select className="ctrl-select ctrl-select--compact" value={selectedDevice} onChange={(e) => {
+                const nextDevice = e.target.value
+                const nextName = extractDeviceDisplayName(recvDevices, nextDevice)
+                savedDeviceMetaRef.current.receiveName = nextName
+                setSelectedDevice(nextDevice)
+                saveSendRoute({ last_receive_device: nextDevice, last_receive_device_name: nextName })
+              }} disabled={running}>
                 {devices.map((d, i) => <option key={i} value={d.val}>{d.label}</option>)}
               </select>
             </div>
@@ -989,8 +1163,11 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
               devices={receiveOutputDevices}
               onToggleEnabled={(nextEnabled) => { void handleToggleReceiveTts(nextEnabled) }}
               onSelectDevice={(nextDevice) => {
+                const recvOutputOpts = buildReceiveOutputOptions(receiveOutputDevices, 'system')
+                const nextName = extractDeviceDisplayName(recvOutputOpts, nextDevice)
+                savedDeviceMetaRef.current.receiveTtsName = nextName
                 setReceiveTtsOutputDevice(nextDevice)
-                saveSendRoute({ receive_tts_output_device: nextDevice })
+                saveSendRoute({ receive_tts_output_device: nextDevice, receive_tts_output_device_name: nextName })
               }}
               onVolumeChange={(nextVolume) => setReceiveTtsVolume(nextVolume)}
               onVolumeCommit={(nextVolume) => {
@@ -1078,8 +1255,13 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             <div className="ctrl-field">
               <span className="ctrl-label">{t('console.send_input_source', 'Audio input')}</span>
               <select className="ctrl-select ctrl-select--compact" aria-label={t('console.send_input_source', 'Audio input')} value={inputDevice} onChange={(e) => {
-                setSelectedDevice(e.target.value)
-                if (e.target.value.startsWith('mic:')) saveSendRoute({ last_send_input_device: e.target.value })
+                const nextDevice = e.target.value
+                setSelectedDevice(nextDevice)
+                if (nextDevice.startsWith('mic:')) {
+                  const nextName = extractDeviceDisplayName(sendDevices, nextDevice)
+                  savedDeviceMetaRef.current.sendInputName = nextName
+                  saveSendRoute({ last_send_input_device: nextDevice, last_send_input_device_name: nextName })
+                }
               }} disabled={running}>
                 {!sendDevices.some((device) => device.val === inputDevice)
                   && !(macAudio && inputDevice === 'system:default')
@@ -1102,8 +1284,11 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             {showSpeechRoute && <div className="ctrl-field">
               <span className="ctrl-label">{t('console.playback', 'Playback output')}</span>
               <select className="ctrl-select ctrl-select--compact" aria-label={t('console.playback', 'Playback output')} value={outputDevice} onChange={(e) => {
-                setSelectedOutputDevice(e.target.value)
-                saveSendRoute({ last_send_output_device: e.target.value })
+                const nextDevice = e.target.value
+                const nextName = macAudio ? '' : extractDeviceDisplayName(outputDevices, nextDevice)
+                savedDeviceMetaRef.current.sendOutputName = nextName
+                setSelectedOutputDevice(nextDevice)
+                saveSendRoute({ last_send_output_device: nextDevice, last_send_output_device_name: nextName })
               }} disabled={!routesReady || running || testingOutput}>
                 {!outputDevices.some((device) => device.val === outputDevice) && (
                   <option value={outputDevice}>{outputDevice === 'default'
@@ -1317,11 +1502,11 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             streamType={direction}
               transcribeOnly={direction === 'send' && sendTranscribeOnly && !typedVisible}
             splitView={subtitleSplitView}
-            streamControl={subtitleSplitView ? renderStreamControl(direction) : undefined}
+            streamControl={subtitleSplitView ? (direction === 'receive' ? receiveStreamControl : sendStreamControl) : undefined}
           />
         ))}
       </div>
-      <PhraseDrawer open={phraseDrawerOpen} onClose={() => setPhraseDrawerOpen(false)} />
+      {phraseDrawerOpen && <PhraseDrawer open onClose={closePhraseDrawer} />}
     </div>
   )
 }

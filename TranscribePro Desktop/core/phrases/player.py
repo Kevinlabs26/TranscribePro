@@ -95,16 +95,23 @@ class PhrasePlayer:
                         pass
         return removed
 
+    @staticmethod
+    def _read_cached_audio(cache_file: Path) -> Optional[bytes]:
+        if not cache_file.is_file():
+            return None
+        try:
+            cached = cache_file.read_bytes()
+            return cached or None
+        except OSError:
+            return None
+
     async def _synthesize_cached(self, text: str, target_lang: str, *, force_refresh: bool = False) -> tuple[bytes, bool]:
         engine, voice = _resolve_engine_and_voice(target_lang)
         cache_file = self._cache_path(engine, voice, target_lang, text)
-        if not force_refresh and cache_file.is_file():
-            try:
-                cached = cache_file.read_bytes()
-                if cached:
-                    return cached, True
-            except OSError:
-                pass
+        if not force_refresh:
+            cached = await asyncio.to_thread(self._read_cached_audio, cache_file)
+            if cached:
+                return cached, True
         if engine == "gemini_live":
             api_key = resolve_gemini_api_key(settings)
             if not api_key:
@@ -114,7 +121,7 @@ class PhrasePlayer:
             )
         else:
             audio, _mime = await tts_manager.synthesize(text, language=target_lang, engine=engine)
-        self.store_cached_audio(engine, voice, target_lang, text, audio)
+        await asyncio.to_thread(self.store_cached_audio, engine, voice, target_lang, text, audio)
         return audio, False
 
     @staticmethod

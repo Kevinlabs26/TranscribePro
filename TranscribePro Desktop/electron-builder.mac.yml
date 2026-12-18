@@ -10,14 +10,15 @@ files:
   - dist/**/*
   - dist-electron/**/*
   - '!**/.env'
+  - '!**/.env.*'
 
 extraResources:
   - { from: ../LICENSE, to: LICENSE }
   - { from: ../NOTICE, to: NOTICE }
   - { from: core, to: core, filter: ["**/*.py"] }
   - { from: config.py, to: config.py }
-  - { from: .runtime/mac-arm64/python, to: python, filter: ["**/*", "!**/__pycache__/**"] }
-  - { from: .runtime/mac-arm64/licenses, to: licenses/ffmpeg }
+  - { from: .runtime/mac-arm64/python, to: python, filter: ["**/*", "!**/__pycache__/**", "!**/.env", "!**/.env.*"] }
+  - { from: .runtime/mac-arm64/licenses, to: licenses/ffmpeg, filter: ["**/*", "!**/.env", "!**/.env.*"] }
   - { from: build/icon-256.png, to: build/icon-256.png }
 
 mac:

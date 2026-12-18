@@ -1,0 +1,106 @@
+"""Unit tests for receive-side Chinese privacy guard and silence auto-stop."""
+
+import asyncio
+
+from core.privacy_guard import (
+    ReceiveChineseGuard,
+    ReceiveSilenceGuard,
+    is_chinese_dominant_text,
+    trigger_receive_privacy_auto_stop,
+)
+
+
+def test_is_chinese_dominant_text_filters_short_non_cn_and_japanese():
+    assert is_chinese_dominant_text("大家今天主要对齐一下下周的发布计划") is True
+    assert is_chinese_dominant_text("OK，好的") is False
+    assert is_chinese_dominant_text("We need to review the API contract today.") is False
+    assert is_chinese_dominant_text("今日は会議の時間を確認しましょう。") is False
+    assert is_chinese_dominant_text("이것은 한국어 테스트 문장입니다.") is False
+
+
+def test_chinese_guard_bypassed_when_disabled_or_source_is_chinese():
+    disabled = ReceiveChineseGuard(enabled=False, source_lang="en")
+    assert disabled.is_active is False
+    assert disabled.record_text("这是一段完整的中文内部会议发言", now=10.0) == (False, False)
+
+    explicit_zh = ReceiveChineseGuard(enabled=True, source_lang="zh")
+    assert explicit_zh.is_active is False
+    assert explicit_zh.record_text("这是一段完整的中文会议发言", now=10.0) == (False, False)
+
+    zh_cn = ReceiveChineseGuard(enabled=True, source_lang="zh-CN")
+    assert zh_cn.is_active is False
+
+
+def test_chinese_guard_requires_two_hits_within_window_and_resets_on_foreign():
+    guard = ReceiveChineseGuard(enabled=True, source_lang="en", required_hits=2, window_sec=20.0)
+    assert guard.is_active is True
+
+    # First Chinese line is suppressed/flagged but does not immediately stop.
+    assert guard.record_text("不好意思我先确认一下这个需求细节", now=100.0) == (True, False)
+    # A normal English sentence resets the consecutive streak.
+    assert guard.record_text("Let us continue with the architecture review.", now=103.0) == (False, False)
+    assert guard.record_text("我们还是先按照内部方案来推进吧", now=105.0) == (True, False)
+    # Second Chinese line outside the 20s window does not trip either.
+    assert guard.record_text("请大家注意保密不要外传这份文档", now=130.0) == (True, False)
+    # Another Chinese line within window triggers auto-stop.
+    assert guard.record_text("下面我们来看一下具体预算明细", now=135.0) == (True, True)
+
+
+def test_silence_guard_tracks_timeout_and_resets_on_voice_activity():
+    disabled = ReceiveSilenceGuard(timeout_minutes=0, now=0.0)
+    assert disabled.is_active is False
+    assert disabled.observe_audio_level(0.0, now=9999.0) is False
+
+    guard = ReceiveSilenceGuard(timeout_minutes=3, rms_threshold=0.012, now=1000.0)
+    assert guard.is_active is True
+    assert guard.observe_audio_level(0.002, now=1179.0) is False
+    # Speech activity resets the silence timer.
+    assert guard.observe_audio_level(0.05, now=1179.5) is False
+    assert guard.observe_audio_level(0.002, now=1300.0) is False
+    # Reaches 180s after last activity at 1179.5 -> 1359.5.
+    assert guard.observe_audio_level(0.002, now=1360.0) is True
+
+
+def test_observe_partial_stops_immediately_on_sustained_chinese():
+    guard = ReceiveChineseGuard(enabled=True, source_lang="fr")
+    # Short partial hides caption but waits before tripping.
+    assert guard.observe_partial("你好，我们开始吧") == (True, False)
+    # Sustained Chinese partial (18+ CJK chars) triggers immediate stop without waiting for final.
+    assert guard.observe_partial("儿子在西班牙瓦伦西亚，快三年了。这期间我们俩换过两次居留卡了。") == (True, True)
+
+    disabled = ReceiveChineseGuard(enabled=False, source_lang="fr")
+    assert disabled.observe_partial("儿子在西班牙瓦伦西亚，快三年了。这期间我们俩换过两次居留卡了。") == (False, False)
+
+    explicit_zh = ReceiveChineseGuard(enabled=True, source_lang="zh")
+    assert explicit_zh.observe_partial("儿子在西班牙瓦伦西亚，快三年了。这期间我们俩换过两次居留卡了。") == (False, False)
+
+
+def test_record_text_stops_on_single_sustained_chinese_utterance():
+    guard = ReceiveChineseGuard(enabled=True, source_lang="fr")
+    assert guard.record_text("儿子在西班牙瓦伦西亚，快三年了。这期间我们俩换过两次居留卡了。", now=10.0) == (True, True)
+
+
+def test_trigger_receive_privacy_auto_stop_emits_stopped_even_on_error(monkeypatch):
+    from core import pipeline as pipeline_mod
+
+    emitted: list[tuple[str, dict]] = []
+    stop_calls = 0
+
+    async def _failing_stop():
+        nonlocal stop_calls
+        stop_calls += 1
+        raise RuntimeError("teardown warning")
+
+    monkeypatch.setattr(pipeline_mod.translation_manager, "emit", lambda kind, data: emitted.append((kind, data)))
+    monkeypatch.setattr(pipeline_mod.translation_manager, "stop_receive", _failing_stop)
+
+    async def _exercise():
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _loop, _ctx: None)
+        trigger_receive_privacy_auto_stop(loop, "chinese_detected")
+        await asyncio.sleep(0.02)
+
+    asyncio.run(_exercise())
+    assert stop_calls == 1
+    assert ("privacy_auto_stop", {"direction": "receive", "reason": "chinese_detected"}) in emitted
+    assert ("status", {"direction": "receive", "status": "Stopped", "running": False}) in emitted

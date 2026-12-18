@@ -8,6 +8,8 @@
 import * as OpenCC from 'opencc-js'
 
 const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/
+const MAX_SIMPLIFIED_CACHE = 2000
+const simplifiedCache = new Map<string, string>()
 
 let converter: ((text: string) => string) | null = null
 
@@ -26,8 +28,16 @@ export function hasCjk(text: string): boolean {
 /** Convert Traditional Chinese characters to Simplified when present. */
 export function toSimplifiedChinese(text: string): string {
   if (!text || !hasCjk(text)) return text
+  const cached = simplifiedCache.get(text)
+  if (cached !== undefined) return cached
   try {
-    return getConverter()(text)
+    const converted = getConverter()(text)
+    if (simplifiedCache.size >= MAX_SIMPLIFIED_CACHE) {
+      const oldestKey = simplifiedCache.keys().next().value
+      if (oldestKey !== undefined) simplifiedCache.delete(oldestKey)
+    }
+    simplifiedCache.set(text, converted)
+    return converted
   } catch {
     return text
   }

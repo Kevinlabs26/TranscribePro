@@ -26,9 +26,11 @@ import { GlossaryPage } from './pages/GlossaryPage'
 import { PhrasesPage } from './features/phrases/PhrasesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { AppUpdateNotice } from './components/AppUpdateNotice'
+import { UsageNoticeModal } from './components/UsageNoticeModal'
 import { ByoSupportPage } from './pages/ByoSupportPage'
 import { StatsPage } from './pages/StatsPage'
 import { APP_DISPLAY_NAME, APP_VERSION } from './shared/product'
+import { USAGE_NOTICE_REVISION, shouldShowUsageNotice } from './shared/usageNotice'
 import { applyTheme } from './shared/theme'
 import {
   applySpeechOutputStatus,
@@ -43,10 +45,24 @@ import {
 } from './components/Icons'
 import { useWebSocket } from './hooks/useWebSocket'
 import { api } from './api/client'
-import type { Direction, StatusData, WSEvent, SubtitleEntry, SubtitleCopyProgress, TranslationResult, SpeechOutputData } from './types'
+import {
+  markCopyProgressForDirection,
+  resetDirectionSessionState,
+  setLastSessionForDirection,
+  setLiveSubtitlesForDirection,
+  setSpeechOutputState,
+  setStreamStatusForDirection,
+  useCopyProgress,
+  useIsAppBusy,
+  useLastSessions,
+  useLiveSubtitles,
+  useSpeechOutput,
+  useStreamStatus,
+} from './shared/liveSessionStore'
+import type { Direction, StatusData, WSEvent, SubtitleEntry, TranslationResult } from './types'
 
 /* () */
-const TitleBar: React.FC = () => {
+const TitleBar: React.FC = React.memo(() => {
   const { t } = useTranslation()
   return (
   <div className="title-bar">
@@ -63,7 +79,7 @@ const TitleBar: React.FC = () => {
     </div>
   </div>
   )
-}
+})
 
 type NavItem = {
   key: string
@@ -101,14 +117,14 @@ interface SidebarProps {
   showLabels: boolean
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate, connected, onRestartDaemon, showLabels }) => {
+const Sidebar: React.FC<SidebarProps> = React.memo(({ currentPath, onNavigate, connected, onRestartDaemon, showLabels }) => {
   const { t, locale, setLocale } = useTranslation()
   const { toast } = useFeedback()
   const [localMenuOpen, setLocalMenuOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
   const [quickMenu, setQuickMenu] = useState<'language' | 'theme' | null>(null)
   const [theme, setTheme] = useState(
-    () => (document.documentElement.getAttribute('data-theme-pref') as 'dark' | 'light' | 'system') || 'dark',
+    () => (document.documentElement.getAttribute('data-theme-pref') as 'dark' | 'light' | 'system') || 'light',
   )
   // Tracks the in-flight setLanguage / setAppTheme requests so that when
   // the user clicks two language/theme items in quick succession, only the
@@ -285,7 +301,56 @@ const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate, connected, o
     />
   </div>
   )
+})
+
+interface AppUpdateNoticeHostProps {
+  showOnboarding: boolean
 }
+
+const AppUpdateNoticeHost: React.FC<AppUpdateNoticeHostProps> = React.memo(({ showOnboarding }) => {
+  const busy = useIsAppBusy()
+  return <AppUpdateNotice busy={showOnboarding || busy} />
+})
+
+interface ConsoleRouteProps {
+  streamType: Direction
+  sendCommand: (data: Record<string, any>) => void
+  onCopyProgress: (direction: Direction, scope: number, through: number) => void
+  onRetryTranslation: (direction: Direction, part: SubtitleEntry) => Promise<void>
+  subtitleSplitView: boolean
+  onToggleSubtitleSplitView: () => void
+}
+
+const ConsoleRoute: React.FC<ConsoleRouteProps> = React.memo(({
+  streamType,
+  sendCommand,
+  onCopyProgress,
+  onRetryTranslation,
+  subtitleSplitView,
+  onToggleSubtitleSplitView,
+}) => {
+  const streamStatus = useStreamStatus()
+  const speechOutput = useSpeechOutput()
+  const subtitleEntries = useLiveSubtitles()
+  const lastSessions = useLastSessions()
+  const copyProgress = useCopyProgress()
+
+  return (
+    <ConsolePage
+      streamType={streamType}
+      streamStatus={streamStatus}
+      speechOutput={speechOutput}
+      sendCommand={sendCommand}
+      subtitleEntries={subtitleEntries}
+      lastSessions={lastSessions}
+      copyProgress={copyProgress}
+      onCopyProgress={onCopyProgress}
+      onRetryTranslation={onRetryTranslation}
+      subtitleSplitView={subtitleSplitView}
+      onToggleSubtitleSplitView={onToggleSubtitleSplitView}
+    />
+  )
+})
 
 const AppShell: React.FC = () => {
   const navigate = useNavigate()
@@ -297,15 +362,20 @@ const AppShell: React.FC = () => {
   const [diagHint, setDiagHint] = useState('')
   const [showSidebarLabels, setShowSidebarLabels] = useState(false)
   const [showOnboarding, setShowOnboarding] = useState(false)
+  const [usageNoticeMode, setUsageNoticeMode] = useState<'mandatory' | 'review' | null>(null)
+  const [previousNoticeVersion, setPreviousNoticeVersion] = useState('')
   // Support page for BYO keeps the main chrome (sidebar); settings is full workspace.
   const isSettingsWorkspace = Boolean(matchPath('/settings', location.pathname))
   const { t, setLocale } = useTranslation()
+  const tRef = useRef(t)
+  tRef.current = t
+  const toastRef = useRef(toast)
+  toastRef.current = toast
+  const lastPrivacyNoticeAtRef = useRef(0)
   const translationStatus = useRef<Record<Direction, StatusData>>({
     receive: { direction: 'receive', status: 'Stopped', running: false },
     send: { direction: 'send', status: 'Stopped', running: false },
   })
-  const [streamStatus, setStreamStatus] = useState(translationStatus.current)
-  const [speechOutput, setSpeechOutput] = useState<SpeechOutputData | null>(null)
   const [subtitleSplitView, setSubtitleSplitView] = useState(false)
   // Keep live subtitles at app scope so navigating away from the console does
   // not unmount the only copy of the active session's transcript.
@@ -317,20 +387,22 @@ const AppShell: React.FC = () => {
     receive: new Map(),
     send: new Map(),
   })
-  const [liveSubtitles, setLiveSubtitles] = useState<Record<Direction, SubtitleEntry[]>>({
-    receive: [],
-    send: [],
-  })
-  const [copyProgress, setCopyProgress] = useState<Record<Direction, SubtitleCopyProgress>>({
-    receive: { scope: 0, through: 0 },
-    send: { scope: 0, through: 0 },
-  })
-  const [lastSessions, setLastSessions] = useState<Record<Direction, ResumableSession | null>>({
-    receive: null,
-    send: null,
-  })
   const resumeDividerSeq = useRef(0)
   const subtitleFlushTimers = useRef<Record<Direction, number | null>>({ receive: null, send: null })
+  const flushDirectionSubtitles = useCallback((direction: Direction) => {
+    const next = Array.from(liveSubtitleMaps.current[direction].values())
+    setLiveSubtitlesForDirection(direction, next)
+    // Throttle floating subtitle IPC alongside store flushes so high-frequency
+    // partial transcripts do not flood the Electron main/child windows.
+    const latest = next.at(-1)
+    if (latest) {
+      window.electronAPI?.sendSubtitleUpdate(direction, {
+        sourceText: latest.sourceText,
+        translatedText: latest.translatedText,
+        isFinal: latest.isFinal,
+      })
+    }
+  }, [])
   const scheduleSubtitleFlush = useCallback((direction: Direction, immediate: boolean) => {
     const pending = subtitleFlushTimers.current[direction]
     if (immediate) {
@@ -338,17 +410,15 @@ const AppShell: React.FC = () => {
         window.clearTimeout(pending)
         subtitleFlushTimers.current[direction] = null
       }
-      const next = Array.from(liveSubtitleMaps.current[direction].values())
-      setLiveSubtitles((prev) => ({ ...prev, [direction]: next }))
+      flushDirectionSubtitles(direction)
       return
     }
     if (pending !== null) return
     subtitleFlushTimers.current[direction] = window.setTimeout(() => {
       subtitleFlushTimers.current[direction] = null
-      const next = Array.from(liveSubtitleMaps.current[direction].values())
-      setLiveSubtitles((prev) => ({ ...prev, [direction]: next }))
+      flushDirectionSubtitles(direction)
     }, 50)
-  }, [])
+  }, [flushDirectionSubtitles])
   useEffect(() => () => {
     (['receive', 'send'] as const).forEach((dir) => {
       const timer = subtitleFlushTimers.current[dir]
@@ -364,16 +434,10 @@ const AppShell: React.FC = () => {
     liveSubtitleMaps.current[direction].clear()
     pendingSpeechStatuses.current[direction].clear()
     window.electronAPI?.sendSubtitleUpdate(direction, null)
-    setLiveSubtitles((prev) => ({ ...prev, [direction]: [] }))
-    setCopyProgress((prev) => ({ ...prev, [direction]: { scope: prev[direction].scope + 1, through: 0 } }))
-    setLastSessions((prev) => (prev[direction] ? { ...prev, [direction]: null } : prev))
+    resetDirectionSessionState(direction)
   }, [])
   const markSubtitlesCopied = useCallback((direction: Direction, scope: number, through: number) => {
-    setCopyProgress((prev) => {
-      const current = prev[direction]
-      if (current.scope !== scope || through <= current.through) return prev
-      return { ...prev, [direction]: { scope, through } }
-    })
+    markCopyProgressForDirection(direction, scope, through)
   }, [])
   const retrySubtitleTranslation = useCallback(async (direction: Direction, part: SubtitleEntry) => {
     if (!part.translationFailed || !part.historyEntryId || !part.sessionId) return
@@ -384,7 +448,7 @@ const AppShell: React.FC = () => {
     const updated = { ...current, translatedText: result.text, translationFailed: false }
     map.set(part.sentenceId, updated)
     const entries = Array.from(map.values())
-    setLiveSubtitles(prev => ({ ...prev, [direction]: entries }))
+    setLiveSubtitlesForDirection(direction, entries)
     if (entries.at(-1) === updated) {
       window.electronAPI?.sendSubtitleUpdate(direction, {
         sourceText: updated.sourceText,
@@ -397,7 +461,7 @@ const AppShell: React.FC = () => {
     window.dispatchEvent(new CustomEvent('transcribepro-ws', { detail: event }))
     if (event.type === 'speech_output') {
       const dir: Direction = event.data.direction === 'receive' ? 'receive' : 'send'
-      if (dir === 'send') setSpeechOutput(event.data)
+      if (dir === 'send') setSpeechOutputState(event.data)
       const map = liveSubtitleMaps.current[dir]
       if (applySpeechOutputStatus(map, pendingSpeechStatuses.current[dir], event.data)) {
         scheduleSubtitleFlush(dir, true)
@@ -406,22 +470,19 @@ const AppShell: React.FC = () => {
     if (event.type === 'session_ended') {
       const { direction, session_id: sessionId, session_name: sessionName, sentence_count: sentenceCount } = event.data
       if (sessionId && (sentenceCount || 0) > 0) {
-        setLastSessions((prev) => ({
-          ...prev,
-          [direction]: {
-            sessionId,
-            sessionName: sessionName || '',
-            endedAt: Date.now(),
-            sentenceCount,
-          },
-        }))
+        setLastSessionForDirection(direction, {
+          sessionId,
+          sessionName: sessionName || '',
+          endedAt: Date.now(),
+          sentenceCount,
+        })
       }
     }
     if (event.type === 'status') {
       const direction = event.data.direction as Direction
       const previousStatus = translationStatus.current[direction]
       if (event.data.status === 'Running' && (!previousStatus.running || previousStatus.status === 'Stopping')) {
-        if (direction === 'send') setSpeechOutput(null)
+        if (direction === 'send') setSpeechOutputState(null)
         if (event.data.resumed) {
           const map = liveSubtitleMaps.current[direction]
           const existing = Array.from(map.values())
@@ -449,7 +510,7 @@ const AppShell: React.FC = () => {
         ...translationStatus.current,
         [event.data.direction]: event.data,
       }
-      setStreamStatus(translationStatus.current)
+      setStreamStatusForDirection(direction, event.data)
       window.electronAPI?.setTranslationStatus(
         translationStatus.current.receive.running,
         translationStatus.current.send.running,
@@ -484,11 +545,29 @@ const AppShell: React.FC = () => {
       }
       upsertBoundedSubtitle(map, entry)
       scheduleSubtitleFlush(direction, entry.isFinal)
-      window.electronAPI?.sendSubtitleUpdate(direction, {
-        sourceText: entry.sourceText,
-        translatedText: entry.translatedText,
-        isFinal: entry.isFinal,
-      })
+    }
+    if (event.type === 'privacy_auto_stop') {
+      const now = Date.now()
+      if (now - lastPrivacyNoticeAtRef.current < 3000) return
+      lastPrivacyNoticeAtRef.current = now
+      const translate = tRef.current
+      const title = translate('privacy.auto_stop_title', 'TranscribePro Privacy Guard')
+      const body = event.data.reason === 'silence_timeout'
+        ? translate(
+            'privacy.auto_stop_silence',
+            'Listening paused automatically after {minutes} minutes of silence.',
+            { minutes: event.data.silence_minutes || 3 },
+          )
+        : translate(
+            'privacy.auto_stop_chinese',
+            'Chinese speech detected while listening — capture stopped automatically for privacy.',
+          )
+      if (window.electronAPI?.showSystemNotification) {
+        const activeTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
+        window.electronAPI.showSystemNotification(title, body, activeTheme)
+      } else {
+        toastRef.current(body, 'info')
+      }
     }
   }, [resetLiveSubtitles, scheduleSubtitleFlush])
   const { connect, send: sendCommand } = useWebSocket({
@@ -525,12 +604,17 @@ const AppShell: React.FC = () => {
     if (!connected) return
     api.getSettings()
       .then((data) => {
-        const themePref = (data.app_theme || 'dark') as 'dark' | 'light' | 'system'
+        const themePref = (data.app_theme || 'light') as 'dark' | 'light' | 'system'
         applyTheme(themePref)
         const lang = data.app_language || 'zh'
         const allowed = ['zh', 'en', 'ja', 'ko', 'fr', 'es']
         if (allowed.includes(lang)) setLocale(lang as any)
         setShowSidebarLabels(data.sidebar_show_labels ?? false)
+        window.electronAPI?.setRecordingIndicatorEnabled?.(data.background_recording_indicator ?? true)
+        setPreviousNoticeVersion(data.acknowledged_notice_app_version || '')
+        if (shouldShowUsageNotice(data, APP_VERSION)) {
+          setUsageNoticeMode('mandatory')
+        }
         // Onboarding flow
         // Show first-run wizard until explicitly completed
         if (!data.tutorial_completed) setShowOnboarding(true)
@@ -542,6 +626,38 @@ const AppShell: React.FC = () => {
     const handleSidebarLabels = (event: Event) => setShowSidebarLabels(Boolean((event as CustomEvent<boolean>).detail))
     window.addEventListener('sidebar-labels-change', handleSidebarLabels)
     return () => window.removeEventListener('sidebar-labels-change', handleSidebarLabels)
+  }, [])
+
+  useEffect(() => {
+    const handleOpenNotice = () => {
+      setUsageNoticeMode((prev) => (prev === 'mandatory' ? 'mandatory' : 'review'))
+    }
+    window.addEventListener('usage-notice-open', handleOpenNotice)
+    return () => window.removeEventListener('usage-notice-open', handleOpenNotice)
+  }, [])
+
+  const handleAcknowledgeUsageNotice = useCallback(async () => {
+    try {
+      await api.updateSettings({
+        acknowledged_notice_app_version: APP_VERSION,
+        acknowledged_notice_revision: USAGE_NOTICE_REVISION,
+        acknowledged_notice_at: new Date().toISOString(),
+      })
+      setPreviousNoticeVersion(APP_VERSION)
+      setUsageNoticeMode(null)
+    } catch (exc: any) {
+      const title = tRef.current('app.setting_save_failed', 'Failed to save setting')
+      const detail = String(exc?.message || exc || 'unknown error')
+      toastRef.current(`${title}: ${detail}`, 'error')
+    }
+  }, [])
+
+  useEffect(() => {
+    const handleIndicatorSetting = (event: Event) => {
+      window.electronAPI?.setRecordingIndicatorEnabled?.(Boolean((event as CustomEvent<boolean>).detail))
+    }
+    window.addEventListener('recording-indicator-change', handleIndicatorSetting)
+    return () => window.removeEventListener('recording-indicator-change', handleIndicatorSetting)
   }, [])
 
   // Settings page toggled the live-captions checkbox; forward as a WS
@@ -627,20 +743,20 @@ const AppShell: React.FC = () => {
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
-  const handleNavigate = (path: string) => {
+  const handleNavigate = useCallback((path: string) => {
     navigate(path, path.startsWith('/settings') ? { state: { returnTo: location.pathname } } : undefined)
-  }
+  }, [navigate, location.pathname])
 
   /** Primary nav pages already have sidebar — no redundant "back" chrome */
   const pageShell = (page: React.ReactNode) => (
     <div className="page-shell">{page}</div>
   )
 
-  const handleRestartDaemon = async () => {
+  const handleRestartDaemon = useCallback(async () => {
     setDaemonHardFail(null)
     setDiagHint('')
     if (window.electronAPI) await window.electronAPI.restartDaemon()
-  }
+  }, [])
 
   const handleCopyDiagnostics = async () => {
     setDiagBusy(true)
@@ -661,7 +777,7 @@ const AppShell: React.FC = () => {
     if (!window.electronAPI) return
     const handleAction = (action: string) => {
       if (action === 'toggle_subtitle') window.electronAPI?.toggleSubtitleWindow()
-      else if (['toggle_receive', 'toggle_send', 'toggle_all'].includes(action)) sendCommand({ command: action })
+      else if (['toggle_receive', 'toggle_send', 'toggle_all', 'stop_all'].includes(action)) sendCommand({ command: action })
     }
     const unsubTray = window.electronAPI.onTrayAction(handleAction)
     const unsubHotkey = window.electronAPI.onHotkeyAction(handleAction)
@@ -676,17 +792,16 @@ const AppShell: React.FC = () => {
     }
   }, [sendCommand])
 
-  const consoleProps = {
-    streamStatus,
-    speechOutput,
+  const toggleSubtitleSplitView = useCallback(() => {
+    setSubtitleSplitView(open => !open)
+  }, [])
+
+  const consoleRouteProps = {
     sendCommand,
-    subtitleEntries: liveSubtitles,
-    lastSessions,
-    copyProgress,
     onCopyProgress: markSubtitlesCopied,
     onRetryTranslation: retrySubtitleTranslation,
     subtitleSplitView,
-    onToggleSubtitleSplitView: () => setSubtitleSplitView(open => !open),
+    onToggleSubtitleSplitView: toggleSubtitleSplitView,
   }
 
   return (
@@ -701,10 +816,7 @@ const AppShell: React.FC = () => {
           showLabels={showSidebarLabels}
         />}
         <main className={`main-area ${location.pathname === '/' || location.pathname === '/send' ? 'main-area--console' : ''}`}>
-          <AppUpdateNotice busy={
-            showOnboarding || streamStatus.receive.running || streamStatus.send.running
-            || ['queued', 'synthesizing', 'playing'].includes(speechOutput?.status || '')
-          } />
+          <AppUpdateNoticeHost showOnboarding={showOnboarding || usageNoticeMode === 'mandatory'} />
           {(!connected || daemonHardFail) && (
             <div className={`conn-banner ${daemonHardFail ? 'conn-banner--danger' : ''}`} role="alert">
               <div className="conn-banner-text">
@@ -737,8 +849,8 @@ const AppShell: React.FC = () => {
             </div>
           )}
           <Routes>
-            <Route path="/" element={<ConsolePage {...consoleProps} streamType="receive" />} />
-            <Route path="/send" element={<ConsolePage {...consoleProps} streamType="send" />} />
+            <Route path="/" element={<ConsoleRoute {...consoleRouteProps} streamType="receive" />} />
+            <Route path="/send" element={<ConsoleRoute {...consoleRouteProps} streamType="send" />} />
             <Route path="/recordings" element={pageShell(<RecordingsPage />)} />
             <Route path="/glossary" element={pageShell(<GlossaryPage />)} />
             <Route path="/phrases" element={pageShell(<PhrasesPage />)} />
@@ -753,6 +865,14 @@ const AppShell: React.FC = () => {
         </main>
       </div>
       {showOnboarding && <OnboardingFlow onComplete={() => setShowOnboarding(false)} />}
+      <UsageNoticeModal
+        open={usageNoticeMode !== null}
+        mode={usageNoticeMode === 'review' ? 'review' : 'mandatory'}
+        appVersion={APP_VERSION}
+        previousVersion={previousNoticeVersion}
+        onAcknowledge={handleAcknowledgeUsageNotice}
+        onCloseReview={() => setUsageNoticeMode(null)}
+      />
     </div>
   )
 }
@@ -763,11 +883,13 @@ import { FeedbackProvider, useFeedback } from './components/AppFeedback'
 import { AboutDialog } from './components/AboutDialog'
 import { I18nProvider, useTranslation, Locale } from './i18n'
 import { SubtitleWindowPage } from './pages/SubtitleWindowPage'
+import { RecordingIndicatorPage } from './pages/RecordingIndicatorPage'
 
 const AppContent: React.FC = () => {
   const location = useLocation()
   const isSubtitle = Boolean(matchPath('/subtitle', location.pathname))
   const isPhrasesPopout = Boolean(matchPath('/phrases-popout', location.pathname))
+  const isRecordingIndicator = Boolean(matchPath('/recording-indicator', location.pathname))
 
   if (isSubtitle) {
     return (
@@ -780,6 +902,13 @@ const AppContent: React.FC = () => {
     return (
       <Routes>
         <Route path="/phrases-popout" element={<PhrasesPage popout />} />
+      </Routes>
+    )
+  }
+  if (isRecordingIndicator) {
+    return (
+      <Routes>
+        <Route path="/recording-indicator" element={<RecordingIndicatorPage />} />
       </Routes>
     )
   }
