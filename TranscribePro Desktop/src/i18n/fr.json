@@ -1375,7 +1375,7 @@
   "usage_notice.sec5_p1": "Avec l'enregistrement automatique ou l'historique activé, l'audio et les textes sont stockés en clair sur votre disque local. Nettoyez vos données sensibles avant tout partage d'écran ou prêt d'ordinateur.",
   "usage_notice.sec6_title": "Clés API, coûts et alternatives plus sûres",
   "usage_notice.sec6_p1": "Vous gérez vos propres clés API ainsi que les coûts et quotas associés ; ne les partagez jamais.",
-  "usage_notice.sec6_p2": "Alternative recommandée : pour les contenus sensibles, passez à une API commerciale payante (Paid Tier, exclue de l'entraînement) ou à des modèles hors ligne locaux.",
+  "usage_notice.sec6_p2": "Conseil de confidentialité : toute API cloud transmet des données vers des serveurs tiers, selon les dernières conditions du fournisseur. N'utilisez aucun modèle cloud pour les contenus sensibles : préférez les modèles hors ligne locaux ou un traitement manuel.",
   "settings.tab.privacy": "Confidentialité",
   "settings.lead.privacy": "Arrêt automatique sur parole chinoise, arrêt sur silence, rappel flottant et consignes d'utilisation.",
   "settings.privacy.disable_chinese_guard_title": "Désactiver la protection contre l'écoute en chinois ?",

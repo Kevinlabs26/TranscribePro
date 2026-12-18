@@ -5,6 +5,7 @@ import asyncio
 from core.privacy_guard import (
     ReceiveChineseGuard,
     ReceiveSilenceGuard,
+    has_chinese_tail_switch,
     is_chinese_dominant_text,
     trigger_receive_privacy_auto_stop,
 )
@@ -104,3 +105,30 @@ def test_trigger_receive_privacy_auto_stop_emits_stopped_even_on_error(monkeypat
     assert stop_calls == 1
     assert ("privacy_auto_stop", {"direction": "receive", "reason": "chinese_detected"}) in emitted
     assert ("status", {"direction": "receive", "status": "Stopped", "running": False}) in emitted
+
+
+def test_mixed_turn_tail_switch_triggers_immediate_stop():
+    mixed = "Sur la poursuite de la vérité. Comment poursuivre la vérité ? 31.中涉及我们今天的内部安排讨论"
+    assert has_chinese_tail_switch(mixed) is True
+    assert has_chinese_tail_switch("Bonjour tout le monde, merci d'être présents aujourd'hui.") is False
+
+    guard = ReceiveChineseGuard(enabled=True, source_lang="fr")
+    assert guard.observe_partial(mixed) == (True, True)
+    assert guard.record_text(mixed, now=50.0) == (True, True)
+
+
+def test_short_chinese_fragments_suppressed_and_cumulative_stop():
+    guard = ReceiveChineseGuard(enabled=True, source_lang="fr", cumulative_min_cjk=12, window_sec=20.0)
+    # 3-5 char Chinese partials are hidden on non-CJK source without tripping immediately.
+    assert guard.observe_partial("一项是") == (True, False)
+    assert guard.observe_partial("与各组") == (True, False)
+
+    # Short fragments accumulate across consecutive turns until >= 12 CJK chars.
+    assert guard.record_text("一项是", now=10.0) == (True, False)
+    assert guard.record_text("与各组", now=12.0) == (True, False)
+    assert guard.record_text("听得到吗", now=14.0) == (True, False)
+    assert guard.record_text("好的开始", now=16.0) == (True, True)
+
+    # Foreign speech clears cumulative counter.
+    assert guard.record_text("Merci beaucoup pour votre patience aujourd'hui.", now=18.0) == (False, False)
+    assert guard.record_text("一项是", now=19.0) == (True, False)

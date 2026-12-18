@@ -1375,7 +1375,7 @@
   "usage_notice.sec5_p1": "자동 녹음 또는 기록 저장을 켜면 오디오와 자막이 로컬 디스크에 평문 저장됩니다. 화면 공유나 기기 양도 전에 민감한 기록을 정리하세요.",
   "usage_notice.sec6_title": "API 키·비용 및 더 안전한 대안 안내",
   "usage_notice.sec6_p1": "API 키 발급·보관 및 요금·한도 책임은 사용자에게 있으며 타인과 키를 공유하지 마세요.",
-  "usage_notice.sec6_p2": "권장 대안: 민감한 업무를 처리해야 한다면 학습에 사용되지 않는 유료 상용 API(Paid Tier) 또는 로컬 오프라인 모델로 전환하세요.",
+  "usage_notice.sec6_p2": "개인정보 보호 안내: 클라우드 API를 사용하는 한 데이터는 제3자 서버를 거치며 각 제공업체의 최신 약관이 적용됩니다. 민감한 내용에는 클라우드 모델을 사용하지 말고 로컬 오프라인 모델이나 직접 처리를 이용하세요.",
   "settings.tab.privacy": "개인정보 보호",
   "settings.lead.privacy": "중국어 감지 자동 중지, 무음 자동 중지, 백그라운드 녹음 알림 및 이용 안내.",
   "settings.privacy.disable_chinese_guard_title": "중국어 오녹음 방지를 끄시겠습니까?",

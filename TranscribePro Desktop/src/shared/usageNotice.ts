@@ -113,7 +113,7 @@ export const USAGE_NOTICE_SECTIONS: UsageNoticeSection[] = [
       },
       {
         key: 'usage_notice.sec6_p2',
-        fallback: 'Safer option: For sensitive business content, switch to a Paid Tier commercial API (excluded from training) or local offline models.',
+        fallback: 'Privacy guidance: Any cloud API transmits data to third-party servers, subject to that provider\'s latest terms. Do not use cloud models for sensitive content—use local offline models or handle manually instead.',
       },
     ],
   },

@@ -360,9 +360,25 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       setPendingFor(direction, false)
       if (ev.data.status === 'Running') clearStreamError(direction)
     }
+    if (ev.type === 'privacy_auto_stop') {
+      setPartialText('')
+      setPackOffer(null)
+      setPackSummary(null)
+      setPackBrief(null)
+      setPackError('')
+      return
+    }
     if (ev.type === 'session_ended') {
       const ended = ev.data as SessionEndedData
       if (ended.direction !== streamType) return
+      if (ended.privacy_auto_stop) {
+        setPartialText('')
+        setPackOffer(null)
+        setPackSummary(null)
+        setPackBrief(null)
+        setPackError('')
+        return
+      }
       if ((ended.sentence_count || 0) > 0) {
         setPackOffer(ended)
         setPackSummary(null)

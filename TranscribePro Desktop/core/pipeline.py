@@ -316,7 +316,7 @@ class AudioTranslationPipeline:
 
     async def stop(self):
         self._stopping = True
-        self._draining = True
+        self._draining = not self._privacy_stop_triggered
         status = {"direction": self.direction.value, "status": "Stopping", "running": not self.text_only}
         if self.direction == PipelineDirection.SEND:
             status.update(
@@ -362,7 +362,7 @@ class AudioTranslationPipeline:
                 self.vad.on_speech_segment = callback
         # Capture callbacks queued before shutdown must reach the worker first.
         await asyncio.sleep(0)
-        if self._worker and self._queue:
+        if self._worker and self._queue and self._draining:
             async def finish():
                 for segment in tail:
                     segment.ready_at = time.monotonic()
@@ -411,6 +411,7 @@ class AudioTranslationPipeline:
             "scene": self._scene,
             "sentence_count": self._sentence_id,
             "dropped_segments": self._dropped_segments,
+            "privacy_auto_stop": bool(self._privacy_stop_triggered),
         })
         logger.info(f"Pipeline {self.direction.value} stopped.")
 
@@ -447,10 +448,35 @@ class AudioTranslationPipeline:
                 "direction": self.direction.value, "code": "vad", "message": message,
             })
 
+    def _drain_pending_segments(self):
+        queue = self._queue
+        if queue is None:
+            return
+        while True:
+            try:
+                queue.get_nowait()
+                queue.task_done()
+            except asyncio.QueueEmpty:
+                break
+
     def _trigger_privacy_auto_stop(self, reason: str, silence_minutes: int = 0):
         if self._privacy_stop_triggered or self._stopping:
             return
         self._privacy_stop_triggered = True
+        self._stopping = True
+        self._draining = False
+        if self._loop is not None:
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is self._loop:
+                self._drain_pending_segments()
+            else:
+                try:
+                    self._loop.call_soon_threadsafe(self._drain_pending_segments)
+                except RuntimeError:
+                    pass
         logger.info("Receive privacy auto-stop triggered (reason={})", reason)
         trigger_receive_privacy_auto_stop(self._loop, reason, silence_minutes=silence_minutes)
 

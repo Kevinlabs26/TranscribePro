@@ -237,7 +237,15 @@ def resolve_gemini_session_identity(requested_resume_id: str | None, active_scen
     return f"{stamp}_{uuid4().hex}", f"{get_scene(normalized_scene)['label']} {stamp}", normalized_scene, 0, False
 
 
-def emit_gemini_session_ended(direction_value: str, session_id: str, session_name: str, scene: str, sentence_count: int) -> None:
+def emit_gemini_session_ended(
+    direction_value: str,
+    session_id: str,
+    session_name: str,
+    scene: str,
+    sentence_count: int,
+    *,
+    privacy_auto_stop: bool = False,
+) -> None:
     """Emit the final session_ended lifecycle event."""
     from core.pipeline import translation_manager
 
@@ -245,6 +253,7 @@ def emit_gemini_session_ended(direction_value: str, session_id: str, session_nam
         "direction": direction_value, "session_id": session_id,
         "session_name": session_name, "scene": scene,
         "sentence_count": sentence_count, "dropped_segments": 0,
+        "privacy_auto_stop": bool(privacy_auto_stop),
     })
 
 

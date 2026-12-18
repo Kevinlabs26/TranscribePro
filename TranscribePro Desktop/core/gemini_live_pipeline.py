@@ -203,10 +203,34 @@ class GeminiLivePipeline:
             return
         push_latest_frame(self._audio_send_queue, pcm_bytes)
 
+    def _drain_audio_send_queue(self):
+        queue = self._audio_send_queue
+        if queue is None:
+            return
+        while True:
+            try:
+                queue.get_nowait()
+                queue.task_done()
+            except asyncio.QueueEmpty:
+                break
+
     def _trigger_privacy_auto_stop(self, reason: str, silence_minutes: int = 0):
         if self._privacy_stop_triggered or self._stopping:
             return
         self._privacy_stop_triggered = True
+        self._stopping = True
+        if self._loop is not None:
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is self._loop:
+                self._drain_audio_send_queue()
+            else:
+                try:
+                    self._loop.call_soon_threadsafe(self._drain_audio_send_queue)
+                except RuntimeError:
+                    pass
         logger.info("Gemini Live receive privacy auto-stop triggered (reason={})", reason)
         trigger_receive_privacy_auto_stop(self._loop, reason, silence_minutes=silence_minutes)
 
@@ -346,12 +370,19 @@ class GeminiLivePipeline:
             self.recorder.stop_session()
         await cleanup_strict_glossary_runtime(self._bg_tasks, self._strict_send)
         self._strict_send = None
-        await close_gemini_live_client(self._live_client, send_audio_end=True)
+        await close_gemini_live_client(self._live_client, send_audio_end=not self._privacy_stop_triggered)
         self._live_client = None
         await self._typed_sender.close()
         await cancel_background_task(self._live_task)
         await cancel_background_task(self._typed_task)
         self._live_task, self._typed_task, self._typed_pending = None, None, 0
         await self.cancel_speech()
-        emit_gemini_session_ended(self.direction.value, self._session_id, self._session_name, self._scene, self._sentence_id)
+        emit_gemini_session_ended(
+            self.direction.value,
+            self._session_id,
+            self._session_name,
+            self._scene,
+            self._sentence_id,
+            privacy_auto_stop=self._privacy_stop_triggered,
+        )
         logger.info("Gemini Live pipeline {} stopped.", self.direction.value)

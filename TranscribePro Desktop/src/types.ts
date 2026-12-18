@@ -68,6 +68,8 @@ export interface SessionEndedData {
   sentence_count: number
   /** Number of audio segments dropped because the processing queue was full. */
   dropped_segments?: number
+  /** True when the session was halted automatically by the privacy guard. */
+  privacy_auto_stop?: boolean
 }
 
 /** Streaming draft text from the sherpa-onnx zipformer tap. Not a final

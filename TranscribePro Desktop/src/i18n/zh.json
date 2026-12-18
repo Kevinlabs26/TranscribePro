@@ -1375,7 +1375,7 @@
   "usage_notice.sec5_p1": "开启「自动录音」或保留「历史记录」时，音频与字幕会以明文存储在本地硬盘中。在公共设备、共享屏幕或设备交接前，请自行清理敏感记录或关闭自动录音。",
   "usage_notice.sec6_title": "API 密钥、费用与更安全替代方案提示（BYO 责任边界）",
   "usage_notice.sec6_p1": "API Key 由用户自行申请、保管并承担对应平台产生的费用或限额风险；请勿共享或泄露密钥。",
-  "usage_notice.sec6_p2": "正向引导：如业务确实需要处理高敏内容，应改用付费商业层 API（Paid Tier，不用于训练）或切换至本地离线模型。",
+  "usage_notice.sec6_p2": "隐私建议：只要使用云端 API，数据均会经过第三方服务器，具体隐私与留存规则以对应服务商最新官方条款为准；高敏内容请勿使用任何云端模型，建议切换至本地离线模型或直接人工处理。",
   "settings.tab.privacy": "隐私保护",
   "settings.lead.privacy": "防误录保护、连续静音自动停止、后台悬浮录音提醒及使用前须知。",
   "settings.privacy.disable_chinese_guard_title": "确认关闭中文防误录保护？",

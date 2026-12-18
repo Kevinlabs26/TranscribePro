@@ -1375,7 +1375,7 @@
   "usage_notice.sec5_p1": "When \"Auto-record\" or subtitle history is enabled, audio and transcripts are stored in plaintext on your local drive. Clear sensitive records or disable auto-record before sharing screens or transferring devices.",
   "usage_notice.sec6_title": "API keys, costs & safer alternatives",
   "usage_notice.sec6_p1": "You apply for and safeguard your own API key and assume any provider charges or quota limits; do not share or expose your key.",
-  "usage_notice.sec6_p2": "Safer option: For sensitive business content, switch to a Paid Tier commercial API (excluded from model training) or use local offline models.",
+  "usage_notice.sec6_p2": "Privacy guidance: Any cloud API transmits data to third-party servers, subject to that provider's latest terms. Do not use cloud models for sensitive content—use local offline models or handle manually instead.",
   "settings.tab.privacy": "Privacy",
   "settings.lead.privacy": "Chinese speech auto-stop, silence auto-stop, background recording reminder, and usage notice.",
   "settings.privacy.disable_chinese_guard_title": "Disable Chinese privacy guard?",

@@ -1375,7 +1375,7 @@
   "usage_notice.sec5_p1": "Con la grabación automática o el historial activos, el audio y los textos se guardan en texto plano en tu disco local. Limpia los registros sensibles antes de compartir pantalla o entregar el equipo.",
   "usage_notice.sec6_title": "Claves API, costes y alternativas más seguras",
   "usage_notice.sec6_p1": "El usuario gestiona y protege sus propias claves API y asume sus costes o límites; nunca compartas tus claves.",
-  "usage_notice.sec6_p2": "Alternativa recomendada: para contenido sensible, cambia a una API comercial de pago (Paid Tier, excluida del entrenamiento) o a modelos locales sin conexión.",
+  "usage_notice.sec6_p2": "Aviso de privacidad: cualquier API en la nube envía datos a servidores de terceros, sujetos a los términos vigentes del proveedor. No uses modelos en la nube para contenido sensible: utiliza modelos locales sin conexión o gestiónalo manualmente.",
   "settings.tab.privacy": "Privacidad",
   "settings.lead.privacy": "Detención automática por chino, por silencio prolongado, indicador en segundo plano y aviso de uso.",
   "settings.privacy.disable_chinese_guard_title": "¿Desactivar la protección contra voz en chino?",

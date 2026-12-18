@@ -547,6 +547,11 @@ const AppShell: React.FC = () => {
       scheduleSubtitleFlush(direction, entry.isFinal)
     }
     if (event.type === 'privacy_auto_stop') {
+      const receiveMap = liveSubtitleMaps.current.receive
+      for (const [id, item] of receiveMap.entries()) {
+        if (!item.isFinal) receiveMap.delete(id)
+      }
+      scheduleSubtitleFlush('receive', true)
       const now = Date.now()
       if (now - lastPrivacyNoticeAtRef.current < 3000) return
       lastPrivacyNoticeAtRef.current = now
