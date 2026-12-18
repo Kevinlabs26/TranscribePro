@@ -20,9 +20,9 @@ download() {
     printf '%s  %s\n' "$digest" "$file" | shasum -a 256 -c -
 }
 
-python_archive=cpython-3.14.10+20261201-x86_64-apple-darwin-install_only_stripped.tar.gz
+python_archive=cpython-3.13.18+20261201-x86_64-apple-darwin-install_only_stripped.tar.gz
 download "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/$python_archive" \
-    "$work/$python_archive" 644e71fbc22f61118444e0efaa3a20ef1d427c4ebe345916acded7f02f44d8ad
+    "$work/$python_archive" da5273ffab2c8ea9dcade58c3f9fbf9df8cc43c7838b7d1e65b0a00b8c2e4e06
 tar -xzf "$work/$python_archive" -C "$work"
 python="$work/python/bin/python3"
 
@@ -52,7 +52,9 @@ PKG_CONFIG_PATH="$work/ffmpeg/lib/pkgconfig" "$build_python" -I -m pip --isolate
 )
 
 # Apply the reviewed Windows version pins where they also resolve on macOS.
-sed -E 's/ --hash=sha256:[0-9a-f]{64}$//' requirements-windows-py314.lock > "$work/constraints.txt"
+# ONNX Runtime 1.23.2 is the last upstream Intel macOS wheel and supports
+# CPython 3.13. Keep this platform-specific constraint isolated to Intel.
+sed -E 's/ --hash=sha256:[0-9a-f]{64}$//; s/^onnxruntime==1\.30\.0$/onnxruntime==1.23.2/' requirements-windows-py314.lock > "$work/constraints.txt"
 # cryptography 51 does not publish an Intel macOS wheel. Build the pinned
 # source distribution against the runner's OpenSSL installation.
 export OPENSSL_DIR="$(brew --prefix openssl@3)"
