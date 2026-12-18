@@ -143,22 +143,24 @@ textarea.ph-input { height: auto; resize: vertical; font-family: inherit; }
 .ph-card-list { display: flex; flex-direction: column; gap: 8px; }
 .ph-card {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--bg-elevated);
 }
 .ph-card.is-playing { border-color: var(--orange); box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.25); }
 .ph-card--compact { flex-direction: column; align-items: stretch; gap: 8px; padding: 8px 10px; }
+.ph-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ph-card-head-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .ph-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ph-card-meta { display: flex; flex-wrap: wrap; gap: 5px; }
 .ph-pill { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--bg-inset); color: var(--text-muted); border: 1px solid var(--border); }
 .ph-pill.is-step { color: var(--orange); }
-.ph-card-src { font-size: 13px; font-weight: 600; color: var(--text-main); line-height: 1.4; }
-.ph-card-tgt { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+.ph-card-src { font-size: 13.5px; font-weight: 600; color: var(--text-main); line-height: 1.5; word-break: break-word; }
+.ph-card-tgt { font-size: 13px; color: var(--text-secondary); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
 .ph-card-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .ph-play-btn {
   display: inline-flex;

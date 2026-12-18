@@ -78,14 +78,10 @@ export const GlossaryPage: React.FC = () => {
   const [terms, setTerms] = useState<GlossaryTerm[]>([])
   const [loading, setLoading] = useState(true)
   const virtualListRef = useRef<VariableSizeList<VirtualGlossaryRowData> | null>(null)
+  const listContainerRef = useRef<HTMLDivElement | null>(null)
   const [listHeight, setListHeight] = useState(() => (
-    typeof window !== 'undefined' ? Math.max(360, window.innerHeight - 280) : 520
+    typeof window !== 'undefined' ? Math.max(360, window.innerHeight - 160) : 560
   ))
-  useEffect(() => {
-    const onResize = () => setListHeight(Math.max(360, window.innerHeight - 280))
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
   const [search, setSearch] = useState('')
   const deferredSearch = useDeferredValue(search)
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
@@ -119,6 +115,24 @@ export const GlossaryPage: React.FC = () => {
   // success notification).
   const [messageKind, setMessageKind] = useState<'ok' | 'err' | 'info'>('ok')
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set())
+
+  const measureListHeight = useCallback(() => {
+    if (typeof window === 'undefined') return
+    const rect = listContainerRef.current?.getBoundingClientRect()
+    const nextHeight = rect
+      ? Math.max(260, Math.floor(window.innerHeight - rect.top - 16))
+      : Math.max(360, window.innerHeight - 160)
+    setListHeight((prev) => (prev === nextHeight ? prev : nextHeight))
+  }, [])
+
+  useEffect(() => {
+    const frameId = window.requestAnimationFrame(measureListHeight)
+    window.addEventListener('resize', measureListHeight)
+    return () => {
+      window.cancelAnimationFrame(frameId)
+      window.removeEventListener('resize', measureListHeight)
+    }
+  }, [measureListHeight, loading, showAdd, selectedIndices.size, Boolean(message)])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -584,18 +598,20 @@ export const GlossaryPage: React.FC = () => {
         }
         if (filteredItems.length > VIRTUALIZE_THRESHOLD) {
           return (
-            <VariableSizeList
-              ref={virtualListRef}
-              height={Math.min(listHeight, filteredItems.length * NORMAL_ROW_HEIGHT + 48)}
-              width="100%"
-              itemCount={filteredItems.length}
-              itemSize={getVirtualItemSize}
-              itemKey={getVirtualItemKey}
-              itemData={virtualItemData}
-              overscanCount={8}
-            >
-              {VirtualGlossaryRow}
-            </VariableSizeList>
+            <div ref={listContainerRef} style={{ width: '100%' }}>
+              <VariableSizeList
+                ref={virtualListRef}
+                height={Math.min(listHeight, filteredItems.length * NORMAL_ROW_HEIGHT + 48)}
+                width="100%"
+                itemCount={filteredItems.length}
+                itemSize={getVirtualItemSize}
+                itemKey={getVirtualItemKey}
+                itemData={virtualItemData}
+                overscanCount={8}
+              >
+                {VirtualGlossaryRow}
+              </VariableSizeList>
+            </div>
           )
         }
         return (
