@@ -354,6 +354,10 @@ export interface ElectronAPI {
   onAppUpdateStatus?: (cb: (payload: AppUpdateStatus) => void) => () => void
   showSystemNotification?: (title: string, body: string, theme?: 'light' | 'dark') => void
   dismissDesktopToast?: () => void
+  setAppLocale?: (locale: string) => void
+  setAppTheme?: (theme: 'light' | 'dark') => void
+  invokeTrayMenuAction?: (action: string) => void
+  dismissTrayMenu?: () => void
   setRecordingIndicatorEnabled?: (enabled: boolean) => void
   requestRecordingIndicatorStatus?: () => void
   stopAllFromIndicator?: () => void

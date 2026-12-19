@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { SparklesIcon } from '../../components/Icons'
 import { useTranslation } from '../../i18n'
 import { languageOptions } from '../../shared/constants'
@@ -27,11 +27,13 @@ export const PhraseEditorModal: React.FC<PhraseEditorModalProps> = ({
   const [translating, setTranslating] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const submitLockRef = useRef(false)
 
   useEffect(() => {
     if (open && initial) {
       setDraft(initial)
       setError('')
+      submitLockRef.current = false
     }
   }, [open, initial])
 
@@ -53,10 +55,12 @@ export const PhraseEditorModal: React.FC<PhraseEditorModalProps> = ({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (saving || submitLockRef.current) return
     if (!draft.source_text.trim() && !draft.target_text.trim()) {
       setError(t('phrases.text_required', 'Please enter prompt or translation text.'))
       return
     }
+    submitLockRef.current = true
     setSaving(true)
     setError('')
     try {
@@ -65,6 +69,7 @@ export const PhraseEditorModal: React.FC<PhraseEditorModalProps> = ({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
+      submitLockRef.current = false
       setSaving(false)
     }
   }

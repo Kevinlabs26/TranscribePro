@@ -25,17 +25,16 @@ from pathlib import Path
 TRAY = Path(__file__).resolve().parent.parent / "electron" / "main" / "tray.ts"
 
 
-def test_tray_click_uses_this_mainwindow():
+def _click_handler():
     body = TRAY.read_text(encoding="utf-8")
-    # Locate the tray click handler block.
-    click_idx = body.find("this.tray.on('click'")
-    assert click_idx > 0, "tray click handler not found"
-    # Find the matching close of the click block (next standalone '})'
-    # following the click handler).
-    end_idx = body.find(chr(10) + "    })" + chr(10), click_idx)
-    assert end_idx > click_idx, "could not find end of click handler"
-    handler = body[click_idx:end_idx + len(chr(10) + "    })" + chr(10))]
+    assert "this.tray.on('click', () => this.showMainWindow())" in body
+    start = body.index("  private showMainWindow(): void {")
+    end = body.index("\n  }", start)
+    return body[start:end]
 
+
+def test_tray_click_uses_this_mainwindow():
+    handler = _click_handler()
     # 1. The handler MUST reference this.mainWindow, not the bare
     # `mainWindow` parameter. The bare name would throw
     # ReferenceError when the user clicked the tray icon.
@@ -47,7 +46,7 @@ def test_tray_click_uses_this_mainwindow():
     # `mainWindow.something`). This is the actual bug we are
     # guarding against.
     import re
-    bare_uses = re.findall(r"(?<!\.)mainWindow\.", handler)
+    bare_uses = re.findall(r"(?<!\.)\bmainWindow\.", handler)
     assert not bare_uses, (
         f"tray click handler still references bare mainWindow (not"
         f" this.mainWindow): {bare_uses[:3]!r} — would throw"
@@ -56,16 +55,7 @@ def test_tray_click_uses_this_mainwindow():
 
 
 def test_tray_click_guards_destroyed_window():
-    body = TRAY.read_text(encoding="utf-8")
-    click_idx = body.find("this.tray.on('click'")
-    end_idx = body.find(chr(10) + "    })" + chr(10), click_idx)
-    handler = body[click_idx:end_idx + len(chr(10) + "    })" + chr(10))]
-
-    # When the main window is closed (e.g. user quit to tray and then
-    # the window was destroyed via the X button), the click handler must
-    # not call methods on a destroyed window. We require either an
-    # isDestroyed() guard or an optional-chain (?.) on every method call.
-    assert ("isDestroyed()" in handler) or ("?.isVisible" in handler), (
-        "tray click handler does not guard against a destroyed main"
-        " window — isVisible()/focus()/show() would throw."
-    )
+    handler = _click_handler()
+    guard = "if (!this.mainWindow || this.mainWindow.isDestroyed()) return"
+    assert handler.split("{", 1)[1].lstrip().startswith(guard)
+    assert "this.mainWindow.focus()" in handler

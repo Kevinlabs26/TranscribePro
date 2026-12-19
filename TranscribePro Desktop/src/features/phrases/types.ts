@@ -16,6 +16,7 @@ export interface PhraseItem {
   favorite: boolean
   sort_order: number
   use_count: number
+  audio_cached?: boolean
   custom_audio_path?: string
   updated_at?: string
 }

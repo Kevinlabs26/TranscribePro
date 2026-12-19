@@ -156,6 +156,18 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
     if (reordered) void store.reorderCategories(reordered)
   }
 
+  const uncachedCount = useMemo(() => store.phrases.filter((p) => !p.audio_cached).length, [store.phrases])
+
+  const handlePrewarmAll = async () => {
+    const res = await store.prewarmAll(store.phrases)
+    if (res.pausedForCall) {
+      toast(t('phrases.prewarm_paused_in_call', 'Audio pre-generation pauses during an active call to protect live translation'), 'info')
+      return
+    }
+    if (res.total === 0) return
+    toast(t('phrases.prewarm_done', 'Pre-generated {ok} phrase audio files ({failed} failed)', { ok: res.ok, failed: res.failed }), res.failed > 0 ? 'info' : 'success')
+  }
+
   return (
     <div className={`ph-page${popout ? ' ph-page--popout' : ''}`}>
       {popout && <PopoutTitleBar />}
@@ -181,6 +193,10 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
           selectedCount={batch.selectedIds.size}
           hasPhrases={store.phrases.length > 0}
           onToggleBatchMode={batch.toggleBatchMode}
+          uncachedCount={uncachedCount}
+          prewarmProgress={store.prewarmProgress}
+          isCallActive={store.isCallActive}
+          onPrewarmAll={() => { void handlePrewarmAll() }}
         />
         <div className="ph-layout">
           <CategorySidebar
@@ -229,6 +245,7 @@ export const PhrasesPage: React.FC<{ popout?: boolean }> = ({ popout = false }) 
                         key={item.id}
                         item={item}
                         playingMode={store.playingId === item.id ? store.playingMode : null}
+                        prewarming={store.prewarmingIds.has(item.id)}
                         selected={batch.selectedIds.has(item.id)}
                         selectionMode={batch.batchVisible}
                         dragActive={dragState?.kind === 'phrase' && dragState.id === item.id}

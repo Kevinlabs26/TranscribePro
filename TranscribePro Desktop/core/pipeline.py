@@ -168,7 +168,7 @@ class AudioTranslationPipeline:
         self._privacy_stop_triggered = False
         if self.direction == PipelineDirection.RECEIVE and not self.text_only:
             self._chinese_guard = ReceiveChineseGuard(
-                enabled=bool(getattr(settings, "receive_chinese_privacy_guard", True)),
+                enabled=lambda: settings.receive_chinese_privacy_guard,
                 source_lang=self.source_lang,
             )
             self._silence_guard = ReceiveSilenceGuard(

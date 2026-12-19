@@ -8,14 +8,26 @@ function daemonHeaders(): Record<string, string> {
   return token ? { 'X-TranscribePro-Token': token } : {}
 }
 
+export class PhraseApiError extends Error {
+  readonly status: number
+  readonly code?: string
+
+  constructor(message: string, status: number, code?: string) {
+    super(message)
+    this.name = 'PhraseApiError'
+    this.status = status
+    this.code = code
+  }
+}
+
 async function phraseRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${DAEMON_BASE}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...daemonHeaders(), ...(init.headers as Record<string, string> | undefined) },
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({}))
-    throw new Error(String((data as { error?: string }).error || `Request failed (${res.status})`))
+    const data = await res.json().catch(() => ({})) as { error?: string; code?: string }
+    throw new PhraseApiError(String(data.error || `Request failed (${res.status})`), res.status, data.code)
   }
   return res.json() as Promise<T>
 }
@@ -66,6 +78,12 @@ export const phrasesApi = {
         ...(output_device ? { output_device } : {}),
         ...(forceRefresh ? { force_refresh: true } : {}),
       }),
+    }),
+
+  prewarmPhrase: (id: number, forceRefresh?: boolean) =>
+    phraseRequest<{ status: string; cached: boolean; audio_cached: boolean }>(`/api/phrases/${id}/prewarm`, {
+      method: 'POST',
+      body: JSON.stringify({ force_refresh: Boolean(forceRefresh) }),
     }),
 
   stopPlayback: () =>

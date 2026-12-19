@@ -1332,7 +1332,7 @@
   "settings.model_type_live": "Traducción de voz en tiempo real",
   "settings.privacy.title": "Protección de privacidad",
   "settings.privacy.chinese_guard": "Detener escucha automáticamente al detectar chino",
-  "settings.privacy.chinese_guard_hint": "Evita que se graben o envíen reuniones internas en chino si olvidas apagar la escucha. Solo actúa cuando el idioma de origen en Escucha no es chino; no afecta al modo Hablar ni a la escucha manual en chino.",
+  "settings.privacy.chinese_guard_hint": "Si se detecta habla continua en chino, se detendrá la escucha aunque el chino sea el idioma de origen. Desactiva esta opción para escuchar en chino. No afecta al modo Hablar.",
   "settings.privacy.silence_auto_stop": "Detener escucha tras silencio continuo",
   "settings.privacy.silence_off": "Desactivado",
   "settings.privacy.silence_n_min": "{n} min",
@@ -1380,5 +1380,13 @@
   "settings.lead.privacy": "Detención automática por chino, por silencio prolongado, indicador en segundo plano y aviso de uso.",
   "settings.privacy.disable_chinese_guard_title": "¿Desactivar la protección contra voz en chino?",
   "settings.privacy.disable_chinese_guard_confirm": "Si la desactivas y olvidas detener la escucha tras una reunión en otro idioma, las siguientes reuniones internas, sesiones de estudio o conversaciones en chino seguirán captándose y enviándose a la nube (el nivel gratuito puede usarse para entrenar modelos).\n\nAl continuar, reconoces este riesgo y asumes toda la responsabilidad personal por cualquier filtración o consecuencia.",
-  "settings.privacy.disable_chinese_guard_btn": "Asumo el riesgo, desactivar"
+  "settings.privacy.disable_chinese_guard_btn": "Asumo el riesgo, desactivar",
+  "phrases.audio_ready": "Audio listo",
+  "phrases.audio_generating": "Generando audio…",
+  "phrases.prewarm_all": "Pregenerar audio ({n})",
+  "phrases.prewarm_progress": "Generando {done}/{total}…",
+  "phrases.prewarm_all_ready": "Todo el audio listo",
+  "phrases.prewarm_done": "{ok} audio(s) pregenerado(s) ({failed} error(es))",
+  "phrases.prewarm_paused_in_call": "La pregeneración de audio se pausa durante una llamada activa para proteger la traducción en vivo",
+  "phrases.prewarm_paused_btn": "Pregeneración pausada"
 }

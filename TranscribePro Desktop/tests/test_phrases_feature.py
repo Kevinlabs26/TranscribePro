@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 from fastapi.testclient import TestClient
@@ -152,6 +153,22 @@ def test_phrases_http_router_end_to_end(monkeypatch, tmp_path):
 
         list_resp = client.get("/api/phrases", params={"category_id": cat_id, "q": "早上"})
         assert list_resp.status_code == 200 and len(list_resp.json()["phrases"]) == 1
+        assert list_resp.json()["phrases"][0]["audio_cached"] is False
+
+        async def _fake_synth(text, language="fr", engine=None):
+            return b"fake-wav-bytes", "audio/wav"
+
+        monkeypatch.setattr(phrases_pkg.player.tts_manager, "synthesize", _fake_synth)
+        prewarm_first = client.post(f"/api/phrases/{phrase_id}/prewarm", json={})
+        assert prewarm_first.status_code == 200
+        assert prewarm_first.json() == {"status": "ok", "cached": False, "audio_cached": True}
+
+        list_after = client.get("/api/phrases", params={"category_id": cat_id, "q": "早上"})
+        assert list_after.json()["phrases"][0]["audio_cached"] is True
+
+        prewarm_second = client.post(f"/api/phrases/{phrase_id}/prewarm", json={})
+        assert prewarm_second.status_code == 200
+        assert prewarm_second.json() == {"status": "ok", "cached": True, "audio_cached": True}
 
         export_resp = client.get("/api/phrases/export", params={"format": "csv"})
         assert export_resp.status_code == 200 and "Bonjour" in export_resp.text
@@ -216,3 +233,117 @@ async def test_gemini_live_phrase_translate_and_verbatim_tts_adapter():
     assert "Verbatim speech narrator" in sent_frames[0]["setup"]["systemInstruction"]["parts"][0]["text"]
     assert "READ ALOUD VERBATIM ONLY" in sent_frames[1]["clientContent"]["turns"][0]["parts"][0]["text"]
 
+
+@pytest.mark.asyncio
+async def test_long_phrase_can_stream_past_twenty_seconds(monkeypatch):
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    offset = 0
+    monkeypatch.setattr(loop, "time", lambda: clock() + offset)
+
+    class Socket:
+        async def send(self, raw):
+            pass
+
+        async def close(self):
+            pass
+
+        async def __aiter__(self):
+            nonlocal offset
+            yield json.dumps({"setupComplete": {}})
+            offset += 25
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            part = {"inlineData": {"mimeType": "audio/pcm", "data": "AAAAAA=="}}
+            yield json.dumps({"serverContent": {"modelTurn": {"parts": [part]}, "turnComplete": True}})
+
+    async def connect(key):
+        return Socket()
+
+    audio = await synthesize_phrase_via_gemini_live("test", "Bonjour", "fr", connect_fn=connect)
+    assert audio.startswith(b"RIFF")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop_first", [True, False])
+async def test_stop_or_replace_pending_phrase(monkeypatch, stop_first):
+    player = PhrasePlayer()
+    started = asyncio.Event()
+    closed = asyncio.Event()
+    played = []
+
+    async def synthesize(text, lang, **kwargs):
+        if text == "first":
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                closed.set()
+        return text.encode(), False
+
+    async def play(phrase, audio, *args):
+        played.append(audio)
+
+    monkeypatch.setattr(player, "_synthesize_cached", synthesize)
+    monkeypatch.setattr(player, "_play_to_call", play)
+    async with asyncio.timeout(3):
+        first = asyncio.create_task(player.play_phrase({"target_text": "first"}))
+        await started.wait()
+        if stop_first:
+            await player.stop()
+            assert (await first)["status"] == "cancelled"
+        second = await player.play_phrase({"target_text": "second"})
+        assert (await first)["status"] == "cancelled"
+    assert closed.is_set()
+    assert second["status"] == "ok"
+    assert played == [b"second"]
+
+
+@pytest.mark.asyncio
+async def test_prewarm_endpoint_pauses_during_active_call(monkeypatch):
+    from types import SimpleNamespace
+    from core.phrases import router as phrases_router
+    from core.pipeline import translation_manager
+
+    sample_phrase = {"id": 42, "source_text": "你好", "target_text": "Bonjour", "target_lang": "fr"}
+    cached_state = {"ready": False}
+    prewarm_calls = []
+
+    monkeypatch.setattr(phrases_router.phrase_store, "get_phrase", lambda pid: sample_phrase if pid == 42 else None)
+    monkeypatch.setattr(phrases_router.phrase_player, "has_cached_audio", lambda _p: cached_state["ready"])
+
+    async def fake_prewarm(phrase, *, force_refresh=False):
+        prewarm_calls.append((phrase["id"], force_refresh))
+        return {"status": "ok", "cached": False, "audio_cached": True}
+
+    monkeypatch.setattr(phrases_router.phrase_player, "prewarm_phrase", fake_prewarm)
+    monkeypatch.setattr(phrases_router, "_notify_phrases_changed", lambda: None)
+
+    # Receive pipeline active + uncached phrase -> 409 call_active, no synthesis call
+    monkeypatch.setattr(translation_manager, "receive_pipeline", object())
+    monkeypatch.setattr(translation_manager, "send_pipeline", None)
+    resp = await phrases_router.prewarm_phrase(42, {})
+    assert resp.status_code == 409
+    assert json.loads(resp.body.decode("utf-8"))["code"] == "call_active"
+    assert prewarm_calls == []
+
+    # Receive pipeline active + already cached -> immediate 200 ok dict
+    cached_state["ready"] = True
+    cached_resp = await phrases_router.prewarm_phrase(42, {})
+    assert cached_resp == {"status": "ok", "cached": True, "audio_cached": True}
+    assert prewarm_calls == []
+
+    # Microphone send pipeline active + uncached -> 409 call_active
+    cached_state["ready"] = False
+    monkeypatch.setattr(translation_manager, "receive_pipeline", None)
+    monkeypatch.setattr(translation_manager, "send_pipeline", SimpleNamespace(text_only=False))
+    send_resp = await phrases_router.prewarm_phrase(42, {})
+    assert send_resp.status_code == 409
+    assert json.loads(send_resp.body.decode("utf-8"))["code"] == "call_active"
+    assert prewarm_calls == []
+
+    # Idle (no active live pipelines) -> delegates to phrase_player.prewarm_phrase
+    monkeypatch.setattr(translation_manager, "send_pipeline", None)
+    idle_resp = await phrases_router.prewarm_phrase(42, {})
+    assert idle_resp == {"status": "ok", "cached": False, "audio_cached": True}
+    assert prewarm_calls == [(42, False)]

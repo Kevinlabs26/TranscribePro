@@ -187,6 +187,18 @@ const api = {
   dismissDesktopToast: () => {
     ipcRenderer.send('dismiss-desktop-toast')
   },
+  setAppLocale: (locale: string) => {
+    ipcRenderer.send('app-locale-change', locale)
+  },
+  setAppTheme: (theme: 'light' | 'dark') => {
+    ipcRenderer.send('app-theme-change', theme)
+  },
+  invokeTrayMenuAction: (action: string) => {
+    ipcRenderer.send('tray-menu-action', action)
+  },
+  dismissTrayMenu: () => {
+    ipcRenderer.send('dismiss-tray-menu')
+  },
   setRecordingIndicatorEnabled: (enabled: boolean) => {
     ipcRenderer.send('recording-indicator-enabled', enabled)
   },

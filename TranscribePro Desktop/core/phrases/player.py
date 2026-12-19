@@ -47,6 +47,8 @@ class PhrasePlayer:
 
     def __init__(self):
         self._lock = asyncio.Lock()
+        self._generation = 0
+        self._synthesis: asyncio.Task | None = None
         self._active_playback: Optional[AudioPlayback] = None
         self._playing_to_call = False
         self._stop_requested = False
@@ -124,6 +126,28 @@ class PhrasePlayer:
         await asyncio.to_thread(self.store_cached_audio, engine, voice, target_lang, text, audio)
         return audio, False
 
+    def has_cached_audio(self, phrase: dict) -> bool:
+        """Return True when the spoken text already has a non-empty cached audio file."""
+        text = str(phrase.get("target_text") or phrase.get("source_text") or "").strip()
+        if not text:
+            return False
+        target_lang = str(phrase.get("target_lang") or "fr").strip() or "fr"
+        engine, voice = _resolve_engine_and_voice(target_lang)
+        cache_file = self._cache_path(engine, voice, target_lang, text)
+        try:
+            return cache_file.is_file() and cache_file.stat().st_size > 0
+        except OSError:
+            return False
+
+    async def prewarm_phrase(self, phrase: dict, *, force_refresh: bool = False) -> dict:
+        """Synthesize and persist phrase audio without playing it aloud."""
+        text = str(phrase.get("target_text") or phrase.get("source_text") or "").strip()
+        if not text:
+            raise ValueError("Phrase text is empty.")
+        target_lang = str(phrase.get("target_lang") or "fr").strip() or "fr"
+        _audio, was_cached = await self._synthesize_cached(text, target_lang, force_refresh=force_refresh)
+        return {"status": "ok", "cached": was_cached, "audio_cached": True}
+
     @staticmethod
     def _emit_send_subtitle(phrase: dict) -> None:
         from core.pipeline import translation_manager
@@ -153,6 +177,9 @@ class PhrasePlayer:
         })
 
     async def stop(self) -> None:
+        self._generation += 1
+        if self._synthesis is not None and not self._synthesis.cancelling():
+            self._synthesis.cancel()
         self._stop_requested = True
         playback = self._active_playback
         if playback is not None:
@@ -174,6 +201,8 @@ class PhrasePlayer:
                 await send_pipe.interrupt_speech()
             else:
                 await send_pipe.cancel_speech()
+        if self._stop_requested:
+            return
         dev = output_device or settings.last_send_output_device or "default"
         playback = AudioPlayback(dev, isolated_stream=True)
         playback.check_device()
@@ -218,11 +247,27 @@ class PhrasePlayer:
         if not text:
             raise ValueError("Phrase text cannot be empty.")
         lang = (phrase.get("target_lang") or "en").strip()
-        if interrupt and self._active_playback is not None:
-            self._active_playback.abort()
-
+        if interrupt:
+            await self.stop()
+        generation = self._generation
+        cancelled = {"status": "cancelled", "cached": False, "mode": mode}
         async with self._lock:
-            audio, cached = await self._synthesize_cached(text, lang, force_refresh=force_refresh)
+            if generation != self._generation:
+                return cancelled
+            self._stop_requested = False
+            self._synthesis = asyncio.create_task(
+                self._synthesize_cached(text, lang, force_refresh=force_refresh)
+            )
+            try:
+                audio, cached = await self._synthesis
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling() or generation == self._generation:
+                    raise
+                return cancelled
+            finally:
+                self._synthesis = None
+            if generation != self._generation:
+                return cancelled
             if mode == "preview":
                 dev = output_device or settings.receive_tts_output_device or "system"
                 playback = AudioPlayback(dev, role="preview")
@@ -236,6 +281,8 @@ class PhrasePlayer:
                 return {"status": "ok", "cached": cached, "mode": mode}
 
             await self._play_to_call(phrase, audio, output_device, interrupt)
+            if generation != self._generation:
+                return cancelled
             return {"status": "ok", "cached": cached, "mode": mode}
 
 

@@ -159,6 +159,8 @@ textarea.ph-input { height: auto; resize: vertical; font-family: inherit; }
 .ph-card-meta { display: flex; flex-wrap: wrap; gap: 5px; }
 .ph-pill { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--bg-inset); color: var(--text-muted); border: 1px solid var(--border); }
 .ph-pill.is-step { color: var(--orange); }
+.ph-pill.is-cached { color: #16a34a; background: rgba(22, 163, 74, 0.11); border-color: rgba(22, 163, 74, 0.25); }
+.ph-pill.is-prewarming { color: var(--orange); background: rgba(249, 115, 22, 0.12); border-color: rgba(249, 115, 22, 0.3); }
 .ph-card-src { font-size: 13.5px; font-weight: 600; color: var(--text-main); line-height: 1.5; word-break: break-word; }
 .ph-card-tgt { font-size: 13px; color: var(--text-secondary); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
 .ph-card-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }

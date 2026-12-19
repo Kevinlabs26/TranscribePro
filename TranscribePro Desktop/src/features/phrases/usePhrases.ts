@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
-import { phrasesApi } from './api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useIsAppBusy } from '../../shared/liveSessionStore'
+import { PhraseApiError, phrasesApi } from './api'
 import type { CategorySelection, PhraseCategory, PhraseDraft, PhraseItem, PhrasePlayMode } from './types'
 
 const PHRASE_SYNC_CHANNEL = 'transcribepro-phrases'
@@ -17,11 +18,17 @@ export function usePhrases() {
   const [categories, setCategories] = useState<PhraseCategory[]>([])
   const [phrases, setPhrases] = useState<PhraseItem[]>([])
   const [loading, setLoading] = useState(true)
+  const playRequest = useRef(0)
   const [playingId, setPlayingId] = useState<number | null>(null)
   const [playingMode, setPlayingMode] = useState<PhrasePlayMode | null>(null)
+  const [prewarmingIds, setPrewarmingIds] = useState<Set<number>>(new Set())
+  const [prewarmProgress, setPrewarmProgress] = useState<{ done: number; total: number } | null>(null)
   const [selectedCategory, setSelectedCategory] = useState<CategorySelection>('all')
   const [targetLangFilter, setTargetLangFilter] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
+  const isCallActive = useIsAppBusy()
+  const isCallActiveRef = useRef(isCallActive)
+  isCallActiveRef.current = isCallActive
 
   const reload = useCallback(async () => {
     try {
@@ -58,6 +65,7 @@ export function usePhrases() {
   }, [reload])
 
   const stopPlayback = useCallback(async () => {
+    playRequest.current++
     setPlayingId(null)
     setPlayingMode(null)
     await phrasesApi.stopPlayback().catch(() => {})
@@ -71,17 +79,81 @@ export function usePhrases() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [playingId, stopPlayback])
 
+  const markPhraseCached = useCallback((id: number) => {
+    setPhrases((cur) => cur.map((item) => (item.id === id ? { ...item, audio_cached: true } : item)))
+  }, [])
+
   const play = useCallback(async (id: number, mode: PhrasePlayMode, forceRefresh?: boolean) => {
+    const request = ++playRequest.current
     setPlayingId(id)
     setPlayingMode(mode)
     try {
-      await phrasesApi.playPhrase(id, mode, undefined, forceRefresh)
-      if (mode === 'send') void reload()
+      const result = await phrasesApi.playPhrase(id, mode, undefined, forceRefresh)
+      if (result.status === 'ok') markPhraseCached(id)
+      if (mode === 'send' && result.status === 'ok') void reload()
     } finally {
-      setPlayingId((cur) => (cur === id ? null : cur))
-      setPlayingMode((cur) => (cur === mode ? null : cur))
+      if (request === playRequest.current) {
+        setPlayingId(null)
+        setPlayingMode(null)
+      }
     }
-  }, [reload])
+  }, [markPhraseCached, reload])
+
+  const prewarmOne = useCallback(async (id: number) => {
+    setPrewarmingIds((prev) => {
+      const next = new Set(prev)
+      next.add(id)
+      return next
+    })
+    try {
+      const res = await phrasesApi.prewarmPhrase(id)
+      if (res.audio_cached) {
+        markPhraseCached(id)
+        notifyPhraseSiblings()
+      }
+      return res
+    } finally {
+      setPrewarmingIds((prev) => {
+        if (!prev.has(id)) return prev
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
+    }
+  }, [markPhraseCached])
+
+  const prewarmAll = useCallback(async (items: PhraseItem[]) => {
+    if (isCallActiveRef.current) return { total: 0, ok: 0, failed: 0, pausedForCall: true }
+    const pending = items.filter((item) => !item.audio_cached)
+    if (pending.length === 0) return { total: 0, ok: 0, failed: 0, pausedForCall: false }
+    let ok = 0
+    let failed = 0
+    let pausedForCall = false
+    setPrewarmProgress({ done: 0, total: pending.length })
+    try {
+      for (let idx = 0; idx < pending.length; idx += 1) {
+        if (isCallActiveRef.current) {
+          pausedForCall = true
+          break
+        }
+        try {
+          await prewarmOne(pending[idx].id)
+          ok += 1
+        } catch (err) {
+          // Stop cleanly when a live call starts mid-batch or from another window.
+          if (err instanceof PhraseApiError && (err.code === 'call_active' || err.status === 409)) {
+            pausedForCall = true
+            break
+          }
+          failed += 1
+        }
+        setPrewarmProgress({ done: idx + 1, total: pending.length })
+      }
+      return { total: pending.length, ok, failed, pausedForCall }
+    } finally {
+      setPrewarmProgress(null)
+    }
+  }, [prewarmOne])
 
   const syncReload = useCallback(async () => {
     notifyPhraseSiblings()
@@ -89,10 +161,15 @@ export function usePhrases() {
   }, [reload])
 
   const savePhrase = useCallback(async (draft: PhraseDraft) => {
-    if (draft.id) await phrasesApi.updatePhrase(draft.id, draft)
-    else await phrasesApi.createPhrase(draft)
+    const saved = draft.id
+      ? await phrasesApi.updatePhrase(draft.id, draft)
+      : await phrasesApi.createPhrase(draft)
     await syncReload()
-  }, [syncReload])
+    // Skip background prewarm during live calls; popout mode is also guarded by backend 409.
+    if (saved.phrase && !saved.phrase.audio_cached && !isCallActiveRef.current) {
+      void prewarmOne(saved.phrase.id).catch(() => {})
+    }
+  }, [prewarmOne, syncReload])
 
   const removePhrase = useCallback(async (id: number) => {
     await phrasesApi.deletePhrase(id)
@@ -172,7 +249,8 @@ export function usePhrases() {
   }, [syncReload])
 
   return {
-    categories, phrases, loading, playingId, playingMode,
+    categories, phrases, loading, playingId, playingMode, isCallActive,
+    prewarmingIds, prewarmProgress, prewarmAll,
     selectedCategory, setSelectedCategory,
     targetLangFilter, setTargetLangFilter,
     searchQuery, setSearchQuery,

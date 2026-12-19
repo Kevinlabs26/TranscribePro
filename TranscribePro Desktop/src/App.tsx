@@ -366,7 +366,25 @@ const AppShell: React.FC = () => {
   const [previousNoticeVersion, setPreviousNoticeVersion] = useState('')
   // Support page for BYO keeps the main chrome (sidebar); settings is full workspace.
   const isSettingsWorkspace = Boolean(matchPath('/settings', location.pathname))
-  const { t, setLocale } = useTranslation()
+  const { t, locale, setLocale } = useTranslation()
+  useEffect(() => {
+    window.electronAPI?.setAppLocale?.(locale)
+  }, [locale])
+
+  useEffect(() => {
+    const syncTheme = (event: Event) => {
+      const resolved = (event as CustomEvent<{ resolved?: 'light' | 'dark' }>).detail?.resolved
+      if (resolved === 'light' || resolved === 'dark') {
+        window.electronAPI?.setAppTheme?.(resolved)
+      }
+    }
+    const initial = document.documentElement.getAttribute('data-theme')
+    if (initial === 'light' || initial === 'dark') {
+      window.electronAPI?.setAppTheme?.(initial)
+    }
+    window.addEventListener('app-theme-change', syncTheme)
+    return () => window.removeEventListener('app-theme-change', syncTheme)
+  }, [])
   const tRef = useRef(t)
   tRef.current = t
   const toastRef = useRef(toast)
@@ -610,10 +628,14 @@ const AppShell: React.FC = () => {
     api.getSettings()
       .then((data) => {
         const themePref = (data.app_theme || 'light') as 'dark' | 'light' | 'system'
-        applyTheme(themePref)
+        const resolvedTheme = applyTheme(themePref)
+        window.electronAPI?.setAppTheme?.(resolvedTheme)
         const lang = data.app_language || 'zh'
         const allowed = ['zh', 'en', 'ja', 'ko', 'fr', 'es']
-        if (allowed.includes(lang)) setLocale(lang as any)
+        if (allowed.includes(lang)) {
+          setLocale(lang as any)
+          window.electronAPI?.setAppLocale?.(lang)
+        }
         setShowSidebarLabels(data.sidebar_show_labels ?? false)
         window.electronAPI?.setRecordingIndicatorEnabled?.(data.background_recording_indicator ?? true)
         setPreviousNoticeVersion(data.acknowledged_notice_app_version || '')

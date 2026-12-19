@@ -1332,7 +1332,7 @@
   "settings.model_type_live": "实时语音翻译",
   "settings.privacy.title": "隐私保护",
   "settings.privacy.chinese_guard": "接听检测到中文时自动停止（防误录）",
-  "settings.privacy.chinese_guard_hint": "防止外语会结束后忘关软件导致内部中文会议被录入或上传。仅在“接听”源语言非中文时生效，不影响发言模式或主动选择中文接听。",
+  "settings.privacy.chinese_guard_hint": "开启后，无论接听源语言是否为中文，检测到持续中文语音都会自动停止接听。需要接听中文时，请先关闭此开关。发言模式不受影响。",
   "settings.privacy.silence_auto_stop": "接听连续静音自动停止",
   "settings.privacy.silence_off": "关闭",
   "settings.privacy.silence_n_min": "{n} 分钟",
@@ -1380,5 +1380,13 @@
   "settings.lead.privacy": "防误录保护、连续静音自动停止、后台悬浮录音提醒及使用前须知。",
   "settings.privacy.disable_chinese_guard_title": "确认关闭中文防误录保护？",
   "settings.privacy.disable_chinese_guard_confirm": "关闭后，若外语会议结束忘记停止监听，后续内部会议、内部学习或中文对话将被持续采集并上传至云端服务器（免费层数据可能被用于模型训练）。\n\n继续关闭即表示您知晓上述风险，由此产生的任何信息泄露及后果均由您个人自行承担。",
-  "settings.privacy.disable_chinese_guard_btn": "已知晓风险，确认关闭"
+  "settings.privacy.disable_chinese_guard_btn": "已知晓风险，确认关闭",
+  "phrases.audio_ready": "语音已就绪",
+  "phrases.audio_generating": "生成语音中…",
+  "phrases.prewarm_all": "预生成语音 ({n})",
+  "phrases.prewarm_progress": "预生成中 {done}/{total}…",
+  "phrases.prewarm_all_ready": "全部语音已就绪",
+  "phrases.prewarm_done": "已预生成 {ok} 条话术语音（失败 {failed} 条）",
+  "phrases.prewarm_paused_in_call": "通话中已暂停后台预生成，避免影响实时翻译；挂断后再批量预生成",
+  "phrases.prewarm_paused_btn": "通话中暂停预生成"
 }

@@ -1332,7 +1332,7 @@
   "settings.model_type_live": "Traduction vocale temps réel",
   "settings.privacy.title": "Protection de la confidentialité",
   "settings.privacy.chinese_guard": "Arrêter automatiquement l'écoute si du chinois est détecté",
-  "settings.privacy.chinese_guard_hint": "Évite l'enregistrement ou l'envoi de réunions internes en chinois en cas d'oubli. Actif uniquement lorsque la langue source d'écoute n'est pas le chinois ; n'affecte ni l'émission ni l'écoute manuelle du chinois.",
+  "settings.privacy.chinese_guard_hint": "Si cette option est activée, l’écoute s’arrête lorsque du chinois est détecté de façon prolongée, même si le chinois est la langue source. Désactivez-la pour écouter en chinois. Le mode Parler reste inchangé.",
   "settings.privacy.silence_auto_stop": "Arrêter l'écoute après un silence prolongé",
   "settings.privacy.silence_off": "Désactivé",
   "settings.privacy.silence_n_min": "{n} min",
@@ -1380,5 +1380,13 @@
   "settings.lead.privacy": "Arrêt automatique sur parole chinoise, arrêt sur silence, rappel flottant et consignes d'utilisation.",
   "settings.privacy.disable_chinese_guard_title": "Désactiver la protection contre l'écoute en chinois ?",
   "settings.privacy.disable_chinese_guard_confirm": "Si vous désactivez cette fonction et oubliez d'arrêter l'écoute après une réunion étrangère, vos réunions internes, formations ou échanges en chinois continueront d'être captés et envoyés vers les serveurs cloud (l'offre gratuite peut servir à l'entraînement).\n\nEn continuant, vous acceptez ce risque et assumez l'entière responsabilité personnelle de toute fuite ou conséquence.",
-  "settings.privacy.disable_chinese_guard_btn": "J'assume le risque, désactiver"
+  "settings.privacy.disable_chinese_guard_btn": "J'assume le risque, désactiver",
+  "phrases.audio_ready": "Audio prêt",
+  "phrases.audio_generating": "Génération audio…",
+  "phrases.prewarm_all": "Pré-générer l'audio ({n})",
+  "phrases.prewarm_progress": "Génération {done}/{total}…",
+  "phrases.prewarm_all_ready": "Tout l'audio est prêt",
+  "phrases.prewarm_done": "{ok} audio(s) pré-généré(s) ({failed} échec(s))",
+  "phrases.prewarm_paused_in_call": "La pré-génération audio est en pause pendant un appel pour protéger la traduction en direct",
+  "phrases.prewarm_paused_btn": "Pré-gén. en pause"
 }

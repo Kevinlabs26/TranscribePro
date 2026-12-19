@@ -1,6 +1,5 @@
 """Gemini Live 4 adapter for Phrasebook AI pre-translation and verbatim speech synthesis."""
 
-import asyncio
 import base64
 from contextlib import suppress
 import json
@@ -96,7 +95,7 @@ async def _open_live_socket(api_key: str, connect_fn):
 
 
 async def _run_live_text_turn(
-    api_key: str, setup_payload: dict, text: str, *, connect_fn=None, timeout_s: float = 20.0
+    api_key: str, setup_payload: dict, text: str, *, connect_fn=None
 ) -> tuple[str, bytes]:
     """Run a single text-input turn against Gemini Live and return text + WAV audio."""
     socket = await _open_live_socket(api_key, connect_fn)
@@ -105,25 +104,23 @@ async def _run_live_text_turn(
     transcript, fallback_text, prompt_sent = "", "", False
     try:
         await socket.send(json.dumps(setup_payload))
-        async with asyncio.timeout(timeout_s):
-            async for raw_frame in socket:
-                payload = decode_live_frame(raw_frame)
-                if not payload:
-                    continue
-                if "setupComplete" in payload and not prompt_sent:
-                    prompt_sent = True
-                    await socket.send(json.dumps(build_text_input_message(text)))
-                    continue
-                content = payload.get("serverContent")
-                if not isinstance(content, dict):
-                    continue
-                transcript, fallback_text, done, total_pcm_bytes = _collect_server_content(
-                    content, pcm_chunks, total_pcm_bytes, transcript, fallback_text
-                )
-                if done:
-                    break
-    except asyncio.TimeoutError as exc:
-        raise GeminiLiveError("network", "Gemini Live request timed out.") from exc
+        # Long narration can keep streaming until turnComplete or caller cancellation.
+        async for raw_frame in socket:
+            payload = decode_live_frame(raw_frame)
+            if not payload:
+                continue
+            if "setupComplete" in payload and not prompt_sent:
+                prompt_sent = True
+                await socket.send(json.dumps(build_text_input_message(text)))
+                continue
+            content = payload.get("serverContent")
+            if not isinstance(content, dict):
+                continue
+            transcript, fallback_text, done, total_pcm_bytes = _collect_server_content(
+                content, pcm_chunks, total_pcm_bytes, transcript, fallback_text
+            )
+            if done:
+                break
     except ConnectionClosed as exc:
         code = exc.rcvd.code if exc.rcvd is not None else None
         detail = redact_text((exc.rcvd.reason if exc.rcvd is not None else "") or str(code or ""))

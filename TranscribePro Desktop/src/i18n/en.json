@@ -1332,7 +1332,7 @@
   "settings.model_type_live": "Realtime speech",
   "settings.privacy.title": "Privacy guard",
   "settings.privacy.chinese_guard": "Auto-stop listening when Chinese speech is detected",
-  "settings.privacy.chinese_guard_hint": "Prevents internal Chinese meetings from being recorded or uploaded if you forget to turn off listening. Active only when Receive source language is not Chinese; does not affect Send mode or manual Chinese listening.",
+  "settings.privacy.chinese_guard_hint": "When enabled, sustained Chinese speech stops Receive even if Chinese is the source language. Turn this off to listen in Chinese. Send mode is unaffected.",
   "settings.privacy.silence_auto_stop": "Auto-stop listening after continuous silence",
   "settings.privacy.silence_off": "Off",
   "settings.privacy.silence_n_min": "{n} min",
@@ -1380,5 +1380,13 @@
   "settings.lead.privacy": "Chinese speech auto-stop, silence auto-stop, background recording reminder, and usage notice.",
   "settings.privacy.disable_chinese_guard_title": "Disable Chinese privacy guard?",
   "settings.privacy.disable_chinese_guard_confirm": "If turned off, forgetting to stop listening after a foreign-language meeting will allow subsequent internal meetings, internal training, or Chinese conversations to be captured and uploaded to cloud servers (Free Tier data may be used for model training).\n\nBy continuing, you acknowledge this risk and assume full personal responsibility for any resulting data leak or consequences.",
-  "settings.privacy.disable_chinese_guard_btn": "I understand the risk, disable"
+  "settings.privacy.disable_chinese_guard_btn": "I understand the risk, disable",
+  "phrases.audio_ready": "Audio ready",
+  "phrases.audio_generating": "Generating audio…",
+  "phrases.prewarm_all": "Pre-generate audio ({n})",
+  "phrases.prewarm_progress": "Caching {done}/{total}…",
+  "phrases.prewarm_all_ready": "All audio ready",
+  "phrases.prewarm_done": "Pre-generated {ok} phrase audio files ({failed} failed)",
+  "phrases.prewarm_paused_in_call": "Audio pre-generation pauses during an active call to protect live translation",
+  "phrases.prewarm_paused_btn": "Pre-gen paused"
 }

@@ -1,63 +1,55 @@
 /**
  * TranscribePro - System tray manager
  *
- * System tray: start/stop translation, show/hide window, quit
+ * Uses a custom theme-aware popover menu instead of the generic Windows menu.
  */
 
-import { app, Menu, Tray, nativeImage, BrowserWindow, MenuItem } from 'electron'
+import { app, Tray, nativeImage, type BrowserWindow } from 'electron'
 import path from 'path'
 import { logger } from './logger'
 import { APP_DISPLAY_NAME } from '../../src/shared/product'
+import {
+  getTrayTooltip,
+  normalizeTrayLocale,
+  type TrayLocale,
+  type TrayMenuAction,
+  type TrayMenuState,
+} from './tray-menu-html'
+import { trayMenuWindowManager } from './tray-menu-window'
 
 export class TrayManager {
   private tray: Tray | null = null
   private mainWindow: BrowserWindow | null = null
-
-  /** Whether receiving translation */
   private _isReceiving = false
-  /** Whether sending translation */
   private _isSending = false
-
- /** , */
-  private receiveMenuItem!: MenuItem
-  private sendMenuItem!: MenuItem
-  private statusMenuItem!: MenuItem
+  private locale: TrayLocale = 'zh'
+  private theme: 'light' | 'dark' = 'light'
 
   init(mainWindow: BrowserWindow): void {
     this.mainWindow = mainWindow
-
- // 
     const iconPath = this.getIconPath()
     let icon: Electron.NativeImage
     try {
       icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
     } catch {
- // 
       icon = nativeImage.createEmpty()
     }
     this.tray = new Tray(icon)
-    this.tray.setToolTip(APP_DISPLAY_NAME)
-
- // 
-    this.buildMenu()
-
- // 
-    this.tray.on('click', () => {
-      // Use this.mainWindow (not the parameter named `mainWindow`) — the
-      // `mainWindow` parameter on init() shadows the class field of the
-      // same name, and is NOT in scope inside this arrow function because
-      // arrow functions capture their lexical scope. Without `this.`,
-      // the click throws ReferenceError and the window never shows.
-      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-        if (this.mainWindow.isVisible()) {
-          this.mainWindow.focus()
-        } else {
-          this.mainWindow.show()
-        }
-      }
+    this.updateTooltip()
+    this.tray.on('click', () => this.showMainWindow())
+    this.tray.on('right-click', () => {
+      trayMenuWindowManager.showAtCursor(this.getState())
     })
+    logger.info('Tray ready')
+  }
 
- logger.info('Tray ready')
+  private getState(): TrayMenuState {
+    return {
+      isReceiving: this._isReceiving,
+      isSending: this._isSending,
+      locale: this.locale,
+      theme: this.theme,
+    }
   }
 
   private getIconPath(): string {
@@ -68,79 +60,59 @@ export class TrayManager {
     return path.resolve(app.getAppPath(), 'build', icon)
   }
 
-  private buildMenu(): void {
-    if (!this.tray) return
-
-    this.statusMenuItem = new MenuItem({
-      label: APP_DISPLAY_NAME,
-      enabled: false,
-    })
-
-    this.receiveMenuItem = new MenuItem({
-      label: '📥 Start receive translation',
-      click: () => this.sendAction('toggle_receive'),
-    })
-
-    this.sendMenuItem = new MenuItem({
-      label: '📤 Start microphone captions',
-      click: () => this.sendAction('toggle_send'),
-    })
-
-    const menu = Menu.buildFromTemplate([
-      this.statusMenuItem,
-      { type: 'separator' },
-      this.receiveMenuItem,
-      this.sendMenuItem,
-      { type: 'separator' },
-      {
- label: '',
-        click: () => this.mainWindow?.show(),
-      },
-      {
- label: '',
-        click: () => this.sendAction('toggle_subtitle'),
-      },
-      { type: 'separator' },
-      {
- label: '',
-        click: () => {
-          this.sendAction('quit')
-          app.quit()
-        },
-      },
-    ])
-
-    this.tray.setContextMenu(menu)
+  private showMainWindow(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    if (this.mainWindow.isMinimized()) this.mainWindow.restore()
+    if (!this.mainWindow.isVisible()) this.mainWindow.show()
+    this.mainWindow.focus()
   }
 
- /** IPC */
+  private updateTooltip(): void {
+    this.tray?.setToolTip(getTrayTooltip(this.getState()) || APP_DISPLAY_NAME)
+  }
+
   private sendAction(action: string): void {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send('tray-action', action)
     }
   }
 
- /** ( IPC ) */
-  updateStatus(isReceiving: boolean, isSending: boolean): void {
-    this._isReceiving = isReceiving
-    this._isSending = isSending
-
- this.receiveMenuItem.label = isReceiving ? '📥 Stop' : '📥 Start receive translation'
- this.sendMenuItem.label = isSending ? '📤 Stop' : '📤 Start microphone captions'
-
-    if (isReceiving || isSending) {
-      const parts: string[] = []
- if (isReceiving) parts.push('')
- if (isSending) parts.push('')
-      this.statusMenuItem.label = `🟢 ${parts.join(' + ')}`
-      this.tray?.setToolTip(`${APP_DISPLAY_NAME} - ${parts.join(' + ')}`)
-    } else {
-      this.statusMenuItem.label = '⏸ Paused'
-      this.tray?.setToolTip(APP_DISPLAY_NAME)
+  handleMenuAction(action: TrayMenuAction): void {
+    trayMenuWindowManager.hide()
+    if (action === 'show_window') {
+      this.showMainWindow()
+      return
+    }
+    if (action === 'quit') {
+      this.sendAction('quit')
+      app.quit()
+      return
+    }
+    if (action === 'toggle_receive' || action === 'toggle_send' || action === 'toggle_subtitle') {
+      this.sendAction(action)
     }
   }
 
+  setLocale(locale: string): void {
+    const nextLocale = normalizeTrayLocale(locale)
+    if (nextLocale === this.locale) return
+    this.locale = nextLocale
+    this.updateTooltip()
+  }
+
+  setTheme(theme: 'light' | 'dark'): void {
+    this.theme = theme === 'dark' ? 'dark' : 'light'
+  }
+
+  updateStatus(isReceiving: boolean, isSending: boolean): void {
+    if (this._isReceiving === isReceiving && this._isSending === isSending) return
+    this._isReceiving = isReceiving
+    this._isSending = isSending
+    this.updateTooltip()
+  }
+
   destroy(): void {
+    trayMenuWindowManager.destroy()
     this.tray?.destroy()
     this.tray = null
   }

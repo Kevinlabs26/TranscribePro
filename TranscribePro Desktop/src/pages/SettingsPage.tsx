@@ -1983,7 +1983,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
             <p className="s-hint">
               {t(
                 'settings.privacy.chinese_guard_hint',
-                'Prevents internal Chinese meetings from being recorded or uploaded if you forget to turn off listening. Active only when Receive source language is not Chinese; does not affect Send mode or manual Chinese listening.',
+                'When enabled, sustained Chinese speech stops Receive even if Chinese is the source language. Turn this off to listen in Chinese. Send mode is unaffected.',
               )}
             </p>
             <label className="srow">

@@ -34,6 +34,19 @@ def _notify_phrases_changed() -> None:
         pass
 
 
+def _is_live_call_active() -> bool:
+    """Return True while receive or microphone-send live translation is running."""
+    try:
+        from core.pipeline import translation_manager
+
+        return bool(
+            translation_manager.receive_pipeline is not None
+            or translation_manager.send_microphone_running
+        )
+    except Exception:
+        return False
+
+
 def _valid_output_device(device) -> bool:
     return isinstance(device, str) and bool(re.fullmatch(r"default|system|vb-cable|[0-9]{1,6}", device))
 
@@ -85,6 +98,10 @@ def delete_category(category_id: int):
     return {"status": "ok"}
 
 
+def _with_audio_cache_flag(phrase: dict) -> dict:
+    return {**phrase, "audio_cached": phrase_player.has_cached_audio(phrase)}
+
+
 @router.get("")
 def list_phrases(
     category_id: Optional[int] = None,
@@ -98,7 +115,7 @@ def list_phrases(
         favorite_only=favorite_only,
         query=q,
     )
-    return {"phrases": phrases}
+    return {"phrases": [_with_audio_cache_flag(item) for item in phrases]}
 
 
 @router.post("")
@@ -106,7 +123,7 @@ def create_phrase(d: dict):
     try:
         phrase = phrase_store.create_phrase(d or {})
         _notify_phrases_changed()
-        return {"phrase": phrase}
+        return {"phrase": _with_audio_cache_flag(phrase)}
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
 
@@ -132,7 +149,7 @@ def update_phrase(phrase_id: int, d: dict):
     if phrase is None:
         return JSONResponse({"error": "Phrase not found."}, status_code=404)
     _notify_phrases_changed()
-    return {"phrase": phrase}
+    return {"phrase": _with_audio_cache_flag(phrase)}
 
 
 @router.delete("/{phrase_id}")
@@ -252,11 +269,38 @@ async def play_phrase(phrase_id: int, d: Optional[dict] = None):
         res = await phrase_player.play_phrase(
             phrase, mode=mode, output_device=output_device, interrupt=interrupt, force_refresh=force_refresh
         )
-        if mode == "send":
+        if mode == "send" and res.get("status") == "ok":
             await asyncio.to_thread(phrase_store.increment_use_count, phrase_id)
         return res
     except (AudioDeviceError, VirtualCableUnavailable) as exc:
         return JSONResponse({"error": redact_text(str(exc))}, status_code=409)
+    except Exception as exc:
+        return JSONResponse({"error": redact_text(str(exc))}, status_code=503)
+
+
+@router.post("/{phrase_id}/prewarm")
+async def prewarm_phrase(phrase_id: int, d: Optional[dict] = None):
+    phrase = await asyncio.to_thread(phrase_store.get_phrase, phrase_id)
+    if phrase is None:
+        return JSONResponse({"error": "Phrase not found."}, status_code=404)
+    force_refresh = bool((d or {}).get("force_refresh", False))
+    if not force_refresh and await asyncio.to_thread(phrase_player.has_cached_audio, phrase):
+        return {"status": "ok", "cached": True, "audio_cached": True}
+    # Pause background TTS synthesis during active calls to protect live quota.
+    if _is_live_call_active():
+        return JSONResponse(
+            {
+                "error": "Background audio pre-generation is paused during an active call.",
+                "code": "call_active",
+            },
+            status_code=409,
+        )
+    try:
+        res = await phrase_player.prewarm_phrase(phrase, force_refresh=force_refresh)
+        _notify_phrases_changed()
+        return res
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
     except Exception as exc:
         return JSONResponse({"error": redact_text(str(exc))}, status_code=503)
 

@@ -20,12 +20,17 @@ interface PhraseToolbarProps {
   selectedCount?: number
   hasPhrases?: boolean
   onToggleBatchMode?: () => void
+  uncachedCount?: number
+  prewarmProgress?: { done: number; total: number } | null
+  isCallActive?: boolean
+  onPrewarmAll?: () => void
 }
 
 export const PhraseToolbar: React.FC<PhraseToolbarProps> = ({
   popout, alwaysOnTop, onToggleAlwaysOnTop, search, onSearchChange, targetLang, onTargetLangChange,
   onAdd, onImportFile, onExport, isPlaying, onStopPlayback,
   batchMode = false, selectedCount = 0, hasPhrases = false, onToggleBatchMode,
+  uncachedCount = 0, prewarmProgress = null, isCallActive = false, onPrewarmAll,
 }) => {
   const { t } = useTranslation()
   const fileRef = useRef<HTMLInputElement | null>(null)
@@ -69,6 +74,25 @@ export const PhraseToolbar: React.FC<PhraseToolbarProps> = ({
             onClick={() => window.electronAPI?.togglePhraseWindow?.()}
           >
             {t('phrases.popout', '2nd screen')}
+          </button>
+        )}
+        {hasPhrases && onPrewarmAll && (
+          <button
+            type="button"
+            className="ph-btn ph-btn--ghost"
+            disabled={Boolean(prewarmProgress) || uncachedCount === 0 || isCallActive}
+            title={isCallActive && uncachedCount > 0
+              ? t('phrases.prewarm_paused_in_call', 'Audio pre-generation pauses during an active call to protect live translation')
+              : undefined}
+            onClick={onPrewarmAll}
+          >
+            {prewarmProgress
+              ? t('phrases.prewarm_progress', 'Caching {done}/{total}…', prewarmProgress)
+              : uncachedCount === 0
+                ? t('phrases.prewarm_all_ready', 'All audio ready')
+                : isCallActive
+                  ? t('phrases.prewarm_paused_btn', 'Pre-gen paused')
+                  : t('phrases.prewarm_all', 'Pre-generate audio ({n})', { n: uncachedCount })}
           </button>
         )}
         {onToggleBatchMode && (

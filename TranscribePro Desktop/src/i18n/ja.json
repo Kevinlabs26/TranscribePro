@@ -1332,7 +1332,7 @@
   "settings.model_type_live": "リアルタイム音声翻訳",
   "settings.privacy.title": "プライバシー保護",
   "settings.privacy.chinese_guard": "受信音声が中国語の場合は自動停止",
-  "settings.privacy.chinese_guard_hint": "受信をオフにし忘れた際に社内の中国語会議が録音・アップロードされるのを防ぎます。受信の元言語が中国語以外のときのみ有効で、送信モードや手動での中国語受信には影響しません。",
+  "settings.privacy.chinese_guard_hint": "オンにすると、受信の元言語が中国語でも、中国語の発話が続くと受信を自動停止します。中国語を受信するにはオフにしてください。送信モードには影響しません。",
   "settings.privacy.silence_auto_stop": "無音が続いたら受信を自動停止",
   "settings.privacy.silence_off": "オフ",
   "settings.privacy.silence_n_min": "{n} 分",
@@ -1380,5 +1380,13 @@
   "settings.lead.privacy": "中国語検出時の自動停止、無音時の自動停止、バックグラウンド録音表示、利用上の注意。",
   "settings.privacy.disable_chinese_guard_title": "中国語誤録音防止を無効にしますか？",
   "settings.privacy.disable_chinese_guard_confirm": "無効にすると、外国語会議の終了後に停止し忘れた場合、その後の内部会議・内部学習・中国語の会話が継続してクラウドへ送信されます（無料枠ではモデル学習に利用される可能性があります）。\n\n続行すると、このリスクを理解した上で情報漏洩および一切の結果について自己責任を負うことに同意したものとみなされます。",
-  "settings.privacy.disable_chinese_guard_btn": "リスクを理解して無効にする"
+  "settings.privacy.disable_chinese_guard_btn": "リスクを理解して無効にする",
+  "phrases.audio_ready": "音声準備完了",
+  "phrases.audio_generating": "音声生成中…",
+  "phrases.prewarm_all": "音声を事前生成 ({n})",
+  "phrases.prewarm_progress": "生成中 {done}/{total}…",
+  "phrases.prewarm_all_ready": "すべて準備完了",
+  "phrases.prewarm_done": "{ok} 件の音声を事前生成しました（失敗 {failed} 件）",
+  "phrases.prewarm_paused_in_call": "通話中はリアルタイム翻訳を優先するため、音声の事前生成を一時停止します",
+  "phrases.prewarm_paused_btn": "通話中は事前生成停止"
 }

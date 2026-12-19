@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 _KANA_OR_HANGUL_RE = re.compile(r"[\u3040-\u30ff\uac00-\ud7af]")
 _CJK_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -67,7 +67,7 @@ class ReceiveChineseGuard:
     def __init__(
         self,
         *,
-        enabled: bool,
+        enabled: bool | Callable[[], bool],
         source_lang: str,
         required_hits: int = 2,
         window_sec: float = 20.0,
@@ -75,7 +75,7 @@ class ReceiveChineseGuard:
         cumulative_min_cjk: int = 12,
         suppress_partial_min_cjk: int = 3,
     ):
-        self.enabled = bool(enabled)
+        self.enabled = enabled
         self.source_lang = str(source_lang or "").strip().lower()
         self.required_hits = max(1, int(required_hits))
         self.window_sec = max(1.0, float(window_sec))
@@ -87,15 +87,18 @@ class ReceiveChineseGuard:
 
     @property
     def is_active(self) -> bool:
-        return self.enabled and not self.source_lang.startswith("zh")
+        return self.enabled() if callable(self.enabled) else self.enabled
 
     @property
-    def is_non_cjk_source(self) -> bool:
-        return not self.source_lang.startswith(("zh", "ja", "ko"))
+    def screen_short_fragments(self) -> bool:
+        # Short Han-only phrases can be ambiguous in Japanese and Korean.
+        return not self.source_lang.startswith(("ja", "ko"))
 
     def observe_partial(self, text: str) -> tuple[bool, bool]:
         """Check partial text and return (is_chinese_partial, should_stop_immediately)."""
         if not self.is_active:
+            self._hit_timestamps.clear()
+            self._cjk_events.clear()
             return False, False
         if (
             is_chinese_dominant_text(text, min_cjk_chars=self.immediate_min_cjk, min_ratio=0.7)
@@ -104,7 +107,7 @@ class ReceiveChineseGuard:
             return True, True
         if is_chinese_dominant_text(text):
             return True, False
-        if self.is_non_cjk_source:
+        if self.screen_short_fragments:
             cjk_count, total_alpha = count_cjk_and_alpha(text)
             if cjk_count >= self.suppress_partial_min_cjk and total_alpha > 0 and (cjk_count / total_alpha) >= 0.5:
                 return True, False
@@ -117,13 +120,15 @@ class ReceiveChineseGuard:
     ) -> tuple[bool, bool]:
         """Record an utterance and return (is_chinese_hit, should_stop_receive)."""
         if not self.is_active:
+            self._hit_timestamps.clear()
+            self._cjk_events.clear()
             return False, False
         if has_chinese_tail_switch(text):
             return True, True
         cjk_count, total_alpha = count_cjk_and_alpha(text)
         full_hit = is_chinese_dominant_text(text)
         short_fragment_hit = (
-            self.is_non_cjk_source
+            self.screen_short_fragments
             and cjk_count >= 3
             and total_alpha > 0
             and (cjk_count / total_alpha) >= 0.6

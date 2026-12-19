@@ -7,6 +7,7 @@ interface PhraseCardProps {
   item: PhraseItem
   compact?: boolean
   playingMode: PhrasePlayMode | null
+  prewarming?: boolean
   selected?: boolean
   selectionMode?: boolean
   dragActive?: boolean
@@ -24,7 +25,7 @@ interface PhraseCardProps {
 }
 
 export const PhraseCard: React.FC<PhraseCardProps> = ({
-  item, compact = false, playingMode, selected = false, selectionMode = false, dragActive = false, dropPosition = null,
+  item, compact = false, playingMode, prewarming = false, selected = false, selectionMode = false, dragActive = false, dropPosition = null,
   onPlay, onStop, onToggleFavorite, onToggleSelect, onEdit, onDelete,
   onDragStartCard, onDragOverCard, onDropOnCard, onDragEndCard,
 }) => {
@@ -37,6 +38,9 @@ export const PhraseCard: React.FC<PhraseCardProps> = ({
     return e.clientY >= rect.top + rect.height / 2
   }
   const dropCls = dropPosition === 'before' ? ' is-drop-before' : dropPosition === 'after' ? ' is-drop-after' : ''
+  const primaryText = (item.source_text || '').trim() || (item.target_text || '').trim()
+  const secondaryText = (item.target_text || '').trim()
+  const showSecondary = Boolean(secondaryText && secondaryText !== primaryText)
 
   const actionControls = (
     <div className="ph-card-actions">
@@ -117,14 +121,19 @@ export const PhraseCard: React.FC<PhraseCardProps> = ({
               {item.category_name && <span className="ph-pill">{item.category_name}</span>}
               {item.step_group && <span className="ph-pill is-step">{item.step_group}</span>}
               <span className="ph-pill is-lang">{item.target_lang.toUpperCase()}</span>
+              {prewarming ? (
+                <span className="ph-pill is-prewarming">{t('phrases.audio_generating', 'Generating audio…')}</span>
+              ) : item.audio_cached ? (
+                <span className="ph-pill is-cached">{t('phrases.audio_ready', 'Audio ready')}</span>
+              ) : null}
             </div>
           </div>
           {actionControls}
         </div>
       )}
       <div className="ph-card-body">
-        <div className="ph-card-src">{item.source_text || item.target_text}</div>
-        {item.target_text && <div className="ph-card-tgt">{item.target_text}</div>}
+        <div className="ph-card-src">{primaryText}</div>
+        {showSecondary && <div className="ph-card-tgt">{secondaryText}</div>}
       </div>
       {compact && actionControls}
     </div>

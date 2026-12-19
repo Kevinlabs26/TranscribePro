@@ -2,6 +2,8 @@
 
 import asyncio
 
+import pytest
+
 from core.privacy_guard import (
     ReceiveChineseGuard,
     ReceiveSilenceGuard,
@@ -19,17 +21,26 @@ def test_is_chinese_dominant_text_filters_short_non_cn_and_japanese():
     assert is_chinese_dominant_text("이것은 한국어 테스트 문장입니다.") is False
 
 
-def test_chinese_guard_bypassed_when_disabled_or_source_is_chinese():
-    disabled = ReceiveChineseGuard(enabled=False, source_lang="en")
-    assert disabled.is_active is False
-    assert disabled.record_text("这是一段完整的中文内部会议发言", now=10.0) == (False, False)
+@pytest.mark.parametrize("source", ["zh", "zh-CN", "zh-Hant", "zh-TW", "auto", "fr", "ja", "ko"])
+def test_chinese_guard_switch_controls_all_receive_languages(source):
+    text = "这是一段完整的中文内部会议发言今天我们一起讨论"
+    for enabled in (True, False):
+        guard = ReceiveChineseGuard(enabled=enabled, source_lang=source)
+        assert guard.is_active is enabled
+        assert guard.observe_partial(text) == (enabled, enabled)
+        assert guard.record_text(text) == (enabled, enabled)
+        assert guard.record_text("Bonjour tout le monde") == (False, False)
 
-    explicit_zh = ReceiveChineseGuard(enabled=True, source_lang="zh")
-    assert explicit_zh.is_active is False
-    assert explicit_zh.record_text("这是一段完整的中文会议发言", now=10.0) == (False, False)
 
-    zh_cn = ReceiveChineseGuard(enabled=True, source_lang="zh-CN")
-    assert zh_cn.is_active is False
+def test_switch_changes_apply_during_receive():
+    enabled = True
+    guard = ReceiveChineseGuard(enabled=lambda: enabled, source_lang="zh")
+    assert guard.record_text("大家现在开始开会") == (True, False)
+    enabled = False
+    assert guard.observe_partial("现在进行内部会议请所有人都认真听讲做好记录") == (False, False)
+    enabled = True
+    assert guard.record_text("大家现在开始开会") == (True, False)
+    assert guard.record_text("我们先看第一件事") == (True, True)
 
 
 def test_chinese_guard_requires_two_hits_within_window_and_resets_on_foreign():
@@ -71,9 +82,6 @@ def test_observe_partial_stops_immediately_on_sustained_chinese():
 
     disabled = ReceiveChineseGuard(enabled=False, source_lang="fr")
     assert disabled.observe_partial("儿子在西班牙瓦伦西亚，快三年了。这期间我们俩换过两次居留卡了。") == (False, False)
-
-    explicit_zh = ReceiveChineseGuard(enabled=True, source_lang="zh")
-    assert explicit_zh.observe_partial("儿子在西班牙瓦伦西亚，快三年了。这期间我们俩换过两次居留卡了。") == (False, False)
 
 
 def test_record_text_stops_on_single_sustained_chinese_utterance():
@@ -117,9 +125,10 @@ def test_mixed_turn_tail_switch_triggers_immediate_stop():
     assert guard.record_text(mixed, now=50.0) == (True, True)
 
 
-def test_short_chinese_fragments_suppressed_and_cumulative_stop():
-    guard = ReceiveChineseGuard(enabled=True, source_lang="fr", cumulative_min_cjk=12, window_sec=20.0)
-    # 3-5 char Chinese partials are hidden on non-CJK source without tripping immediately.
+@pytest.mark.parametrize("source", ["fr", "zh", "zh-Hant"])
+def test_short_chinese_fragments_suppressed_and_cumulative_stop(source):
+    guard = ReceiveChineseGuard(enabled=True, source_lang=source, cumulative_min_cjk=12, window_sec=20.0)
+    # 3-5 char Chinese partials are hidden without tripping immediately.
     assert guard.observe_partial("一项是") == (True, False)
     assert guard.observe_partial("与各组") == (True, False)
 

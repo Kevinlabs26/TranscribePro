@@ -24,6 +24,7 @@ import { DAEMON_TOKEN, pythonDaemon } from './daemon';
 import { DAEMON_PORT } from '../../src/shared/constants'
 import { APP_DISPLAY_NAME } from '../../src/shared/product'
 import { trayManager } from './tray'
+import { trayMenuWindowManager } from './tray-menu-window'
 import { hotkeyManager } from './hotkeys'
 import { subtitleWindowManager } from './subtitle-window'
 import { phraseWindowManager } from './phrase-window'
@@ -320,6 +321,30 @@ function setupIPC(): void {
   ipcMain.on('dismiss-desktop-toast', (event) => {
     if (desktopToastWindowManager.owns(event.sender)) {
       desktopToastWindowManager.hide()
+    }
+  })
+
+  ipcMain.on('app-locale-change', (event, locale: string) => {
+    if (isTrustedWindowSender(event) && typeof locale === 'string') {
+      trayManager.setLocale(locale)
+    }
+  })
+
+  ipcMain.on('app-theme-change', (event, resolvedTheme: string) => {
+    if (isTrustedWindowSender(event) && (resolvedTheme === 'dark' || resolvedTheme === 'light')) {
+      trayManager.setTheme(resolvedTheme)
+    }
+  })
+
+  ipcMain.on('tray-menu-action', (event, action: string) => {
+    if (trayMenuWindowManager.owns(event.sender) && typeof action === 'string') {
+      trayManager.handleMenuAction(action as any)
+    }
+  })
+
+  ipcMain.on('dismiss-tray-menu', (event) => {
+    if (trayMenuWindowManager.owns(event.sender)) {
+      trayMenuWindowManager.hide()
     }
   })
 
