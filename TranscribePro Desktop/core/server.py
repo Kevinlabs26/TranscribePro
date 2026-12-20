@@ -164,11 +164,71 @@ def pipeline_status(direction):
             source_lang=getattr(pipeline, "source_lang", None),
             target_lang=getattr(pipeline, "target_lang", None),
         )
+        if running:
+            from core.send_privacy import send_privacy_guard
+
+            data.update(send_privacy_guard.state())
+    if direction == "receive" and pipeline is not None and running:
+        from core.send_privacy import send_privacy_guard
+
+        recv = send_privacy_guard.dirs["receive"]
+        data.update(paused=recv.paused, pause_reason=recv.reason, source_kind=recv.kind,
+                    source_label=recv.label, prompt_reason=send_privacy_guard.prompt_reason)
     return data
 
 
 def send_status(direction):
     mgr.send("status", pipeline_status(direction))
+
+
+def _on_send_privacy_change(state: dict) -> None:
+    mgr.send("send_privacy", {"direction": "send", **state})
+    send_status("send")
+    send_status("receive")
+
+
+def _register_send_privacy_notifier() -> None:
+    from core.send_privacy import send_privacy_guard
+
+    send_privacy_guard.set_notifier(_on_send_privacy_change)
+
+
+_register_send_privacy_notifier()
+
+
+async def _privacy_loop():
+    while True:
+        await asyncio.sleep(1.0)
+        try:
+            await translation_manager.privacy_tick()
+        except Exception as exc:  # the guard must never take the daemon down
+            logger.warning(f"send privacy tick failed: {exc}")
+
+
+async def _apply_send_privacy(action, reason=None, direction=None) -> bool:
+    direction = direction if direction in ("send", "receive") else None
+    if action == "pause":
+        return await translation_manager.pause_capture(reason or "manual", direction)
+    if action == "resume":
+        return translation_manager.resume_capture(direction)
+    from core.send_privacy import send_privacy_guard
+
+    if action == "stop_all":
+        await translation_manager.stop_all()
+        send_status("receive")
+        send_status("send")
+        return True
+
+    if action == "confirm":
+        return send_privacy_guard.confirm_presence()
+    if action == "toggle":
+        # The hotkey: answer a presence check, else pause everything live, else resume everything.
+        if send_privacy_guard.prompt_reason is not None:
+            return send_privacy_guard.confirm_presence()
+        if any(d.active and not d.paused for d in send_privacy_guard.dirs.values()):
+            return await translation_manager.pause_capture("manual")
+        return translation_manager.resume_capture()
+    raise ValueError(f"Unknown send privacy action: {action}")
 
 
 @asynccontextmanager
@@ -179,15 +239,17 @@ async def lifespan(app: FastAPI):
     async with provider_http_pool():
         mgr.q = asyncio.Queue(maxsize=mgr.EVENT_QUEUE_MAXSIZE)
         event_task = asyncio.create_task(mgr.loop())
+        privacy_task = asyncio.create_task(_privacy_loop())
         try:
             yield
         finally:
             try:
                 await translation_manager.stop_all()
             finally:
-                event_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await event_task
+                for task in (privacy_task, event_task):
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
                 await tts_manager.close_google_client()
 
 
@@ -1762,6 +1824,20 @@ async def cancel_tts_output():
     return {"status": "ok"}
 
 
+@app.post("/api/send/privacy")
+async def send_privacy(d: dict):
+    """Pause / resume what reaches the other party (used by the shell on lock and the live banner)."""
+    action = d.get("action") if isinstance(d, dict) else None
+    reason = d.get("reason") if isinstance(d, dict) else None
+    if action not in ("pause", "resume", "toggle", "confirm", "stop_all"):
+        return JSONResponse(status_code=400, content={"status": "error", "message": "unknown action"})
+    direction = d.get("direction") if isinstance(d, dict) else None
+    changed = await _apply_send_privacy(action, reason if isinstance(reason, str) else None, direction)
+    from core.send_privacy import send_privacy_guard
+
+    return {"changed": changed, "active": send_privacy_guard.active, **send_privacy_guard.state()}
+
+
 @app.post("/api/receive/playback")
 async def set_receive_playback(d: dict):
     from core.errors import AudioDeviceError
@@ -2189,6 +2265,15 @@ async def ws_stream(ws: WebSocket):
                             settings.last_send_source_lang, settings.last_send_target_lang)
                     send_status("receive")
                     send_status("send")
+                elif cmd in ("pause_send", "resume_send", "pause_receive", "resume_receive",
+                             "toggle_send_pause", "confirm_send_presence"):
+                    action, direction = {
+                        "pause_send": ("pause", "send"), "resume_send": ("resume", "send"),
+                        "pause_receive": ("pause", "receive"), "resume_receive": ("resume", "receive"),
+                        "toggle_send_pause": ("toggle", None), "confirm_send_presence": ("confirm", None),
+                    }[cmd]
+                    reason = msg.get("reason")
+                    await _apply_send_privacy(action, reason if isinstance(reason, str) else None, direction)
                 elif cmd == "toggle_live_captions":
                     enabled = settings.asr_live_captions if msg.get("enabled") is None else bool(msg.get("enabled"))
                     for pipe in (translation_manager.receive_pipeline, translation_manager.send_pipeline):

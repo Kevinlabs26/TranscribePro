@@ -313,7 +313,9 @@ class Settings(BaseSettings):
     tts_openai_instructions: str = Field(default="")
     receive_chinese_privacy_guard: bool = Field(default=True)
     receive_silence_auto_stop_minutes: int = Field(default=3)
-    background_recording_indicator: bool = Field(default=True)
+    background_recording_indicator: bool = Field(default=False)
+    # Always-on-top box saying audio goes to the AI, plus the 5-minute "still there?" check.
+    privacy_box_enabled: bool = Field(default=True)
     acknowledged_notice_app_version: str = Field(default="")
     acknowledged_notice_revision: str = Field(default="")
     acknowledged_notice_at: str = Field(default="")
@@ -325,7 +327,7 @@ class Settings(BaseSettings):
             return value.strip().lower() in ("1", "true", "yes", "on")
         return bool(value)
 
-    @field_validator("background_recording_indicator", mode="before")
+    @field_validator("background_recording_indicator", "privacy_box_enabled", mode="before")
     @classmethod
     def _normalize_background_recording_indicator(cls, value):
         if isinstance(value, str):
@@ -504,6 +506,8 @@ class Settings(BaseSettings):
     hotkey_toggle_send: str = Field(default="ctrl+shift+s")
     hotkey_toggle_subtitle: str = Field(default="ctrl+shift+t")
     hotkey_toggle_all: str = Field(default="ctrl+shift+space")
+    # Pause / resume what reaches the other party (SEND keeps running). Not ctrl+shift+m: Teams uses it for mute.
+    hotkey_toggle_send_pause: str = Field(default="ctrl+alt+p")
 
     # --- Post-session automation (core/automation.py recipe runner) ---
     # Master switch is OFF by default: automation spends the user's own API

@@ -322,6 +322,32 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
     }
   }
 
+  // The always-on-top privacy box is the main safeguard: turning it off takes typed words,
+  // and the background recording pill comes on in its place.
+  const handleTogglePrivacyBox = async (nextEnabled: boolean) => {
+    if (nextEnabled) {
+      // The box and the background pill are mutually exclusive.
+      void updateBatch({ privacy_box_enabled: true, background_recording_indicator: false })
+      return
+    }
+    const ok = await confirm({
+      title: t('settings.privacy.privacy_box_off_title', 'Turn off the privacy box? (dangerous)'),
+      message: t(
+        'settings.privacy.privacy_box_off_body',
+        'Without the box nothing on screen tells you that your voice or the call audio is going to the AI, and the app no longer asks every 5 minutes whether you are still there. A forgotten session can keep sending meetings, chats and private talk to the cloud.',
+      ),
+      warning: t(
+        'settings.privacy.privacy_box_off_warning',
+        'Only turn this off if you understand the risk and take full responsibility for any leak. The small background recording reminder will be turned on instead.',
+      ),
+      typeToConfirm: t('settings.privacy.privacy_box_off_phrase', 'TURN OFF'),
+      typeToConfirmLabel: t('settings.privacy.privacy_box_off_type', 'Type "{phrase}" to turn it off'),
+      danger: true,
+      confirmLabel: t('settings.privacy.privacy_box_off_btn', 'Turn off the privacy box'),
+    })
+    if (ok) void updateBatch({ privacy_box_enabled: false, background_recording_indicator: true })
+  }
+
   const handleToggleChinesePrivacyGuard = async (nextEnabled: boolean) => {
     if (nextEnabled) {
       update('receive_chinese_privacy_guard', true)
@@ -422,6 +448,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       { key: 'hotkey_toggle_send', action: 'toggle_send', description: 'Toggle microphone captions' },
       { key: 'hotkey_toggle_subtitle', action: 'toggle_subtitle', description: 'Toggle floating subtitles' },
       { key: 'hotkey_toggle_all', action: 'toggle_all', description: 'Toggle all translation' },
+      { key: 'hotkey_toggle_send_pause', action: 'toggle_send_pause', description: 'Pause / resume sending to the other party' },
     ]
     const bindings = map
       .map((m) => {
@@ -489,6 +516,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       }
       if ('background_recording_indicator' in patch) {
         window.dispatchEvent(new CustomEvent('recording-indicator-change', { detail: Boolean(patch.background_recording_indicator) }))
+      }
+      if ('privacy_box_enabled' in patch) {
+        window.dispatchEvent(new CustomEvent('privacy-box-change', { detail: Boolean(patch.privacy_box_enabled) }))
       }
       if ('asr_live_captions' in patch) {
         window.dispatchEvent(new CustomEvent('live-captions-toggle', { detail: !!patch.asr_live_captions }))
@@ -1033,6 +1063,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               <span className="slabel">{t('settings.advanced.hotkey_all', 'Toggle all')}</span>
               <input type="text" value={settings.hotkey_toggle_all ?? 'ctrl+shift+space'}
                 onChange={(e) => updateDebounced('hotkey_toggle_all', e.target.value)}
+                style={{ width: 160, fontFamily: 'monospace', fontSize: 12 }} />
+            </label>
+            <label className="srow">
+              <span className="slabel">{t('settings.advanced.hotkey_send_pause', 'Pause / resume sending')}</span>
+              <input type="text" value={settings.hotkey_toggle_send_pause ?? 'ctrl+alt+p'}
+                onChange={(e) => update('hotkey_toggle_send_pause', e.target.value)}
                 style={{ width: 160, fontFamily: 'monospace', fontSize: 12 }} />
             </label>
             <p className="s-hint">{t('settings.advanced.hotkey_hint', 'Hotkeys apply immediately after saving (no restart).')}</p>
@@ -1973,6 +2009,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
           <div className="s-group s-group--stack">
             <SettingsSection title={t('settings.privacy.title', 'Privacy guard')}>
             <label className="srow">
+              <span className="slabel">{t('settings.privacy.privacy_box', 'Always-on-top privacy box and 5-minute check')}</span>
+              <input
+                type="checkbox"
+                checked={settings.privacy_box_enabled ?? true}
+                onChange={(e) => { void handleTogglePrivacyBox(e.target.checked) }}
+              />
+            </label>
+            <p className="s-hint">
+              {t(
+                'settings.privacy.privacy_box_hint',
+                'While audio goes to the AI, a box stays on top of every window and asks every 5 minutes whether you are still there; without an answer everything stops. Strongly recommended.',
+              )}
+            </p>
+            <label className="srow">
               <span className="slabel">{t('settings.privacy.chinese_guard', 'Auto-stop listening when Chinese speech is detected')}</span>
               <input
                 type="checkbox"
@@ -2011,15 +2061,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               <span className="slabel">{t('settings.privacy.bg_indicator', 'Show floating recording reminder when in background')}</span>
               <input
                 type="checkbox"
-                checked={settings.background_recording_indicator ?? true}
-                onChange={(e) => update('background_recording_indicator', e.target.checked)}
+                checked={(settings.background_recording_indicator ?? false) && !(settings.privacy_box_enabled ?? true)}
+                disabled={settings.privacy_box_enabled ?? true}
+                onChange={(e) => {
+                  // Mutually exclusive, and one of them is always on: turning the pill off brings the box back.
+                  if (e.target.checked) update('background_recording_indicator', true)
+                  else void updateBatch({ background_recording_indicator: false, privacy_box_enabled: true })
+                }}
               />
             </label>
             <p className="s-hint">
-              {t(
-                'settings.privacy.bg_indicator_hint',
-                'Displays a tiny draggable pill at the center of the screen when live capture is running behind other windows (hidden automatically during screen sharing).',
-              )}
+              {(settings.privacy_box_enabled ?? true)
+                ? t('settings.privacy.bg_indicator_box_on', 'Not available while the always-on-top privacy box is on: the box already shows that audio is going to the AI.')
+                : t(
+                  'settings.privacy.bg_indicator_hint',
+                  'Displays a tiny draggable pill at the center of the screen when live capture is running behind other windows (hidden automatically during screen sharing).',
+                )}
             </p>
             <div className="srow">
               <span className="slabel">{t('about.open_usage_notice', 'Usage Notice')}</span>

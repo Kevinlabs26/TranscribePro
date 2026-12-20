@@ -78,6 +78,67 @@
   line-height: 1.45;
   color: var(--text-secondary);
 }
+.app-modal-warning {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(229, 25, 28, 0.45);
+  background: rgba(229, 25, 28, 0.08);
+  color: var(--text-main);
+  font-weight: 600;
+}
+.app-modal-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--text-main);
+  cursor: pointer;
+}
+.app-modal-ack input { margin-top: 2px; }
+.app-modal-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+/* Minimum-version block: covers everything under the title bar. */
+.update-required {
+  position: fixed;
+  inset: 34px 0 0 0;
+  z-index: 10080;
+  background: var(--bg-app);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.update-required-card {
+  width: min(480px, 100%);
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  padding: 22px 24px;
+  color: var(--text-main);
+}
+.update-required-card h2 { margin: 0 0 10px; font-size: 18px; }
+.update-required-card p { margin: 0 0 12px; line-height: 1.5; color: var(--text-secondary); }
+.update-required-status { color: var(--text-main) !important; font-weight: 600; }
+.update-required-note { color: var(--orange) !important; }
+.update-required-bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; margin: 0 0 14px; }
+.update-required-bar div { height: 100%; background: var(--blue); }
+.update-required-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.app-modal-type {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--text-main);
+}
+.app-modal-type input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(229, 25, 28, 0.45);
+  background: var(--bg-inset);
+  color: var(--text-main);
+  font: inherit;
+}
 .app-modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -1839,6 +1900,12 @@ button, input, select, textarea {
 .ctrl-action-btn.is-stop:hover {
   background: rgba(239, 68, 68, 0.16);
 }
+.ctrl-action-btn.is-pause {
+  background: var(--bg-inset);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+}
+.ctrl-action-btn.is-pause:hover { background: var(--border); }
 
 .ctrl-process-refresh { margin-left: 5px; padding: 0; border: 0; background: none; color: var(--blue); cursor: pointer; font: inherit; font-size: 10px; }
 .ctrl-process-refresh:disabled { opacity: .5; cursor: not-allowed; }

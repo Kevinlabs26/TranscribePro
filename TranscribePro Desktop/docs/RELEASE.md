@@ -146,6 +146,28 @@ the scheduler, retries, IPC trust and status recovery; an installed 1.0.3 → 1.
 download/install from a hosted feed remains to be verified in a disposable Windows
 environment. See the [electron-builder v26 update documentation](https://www.electron.build/v26/docs/features/auto-update/).
 
+### Required updates (minimum version)
+
+`update-policy.json` at the repository root on `main` sets the oldest version
+that may still be used:
+
+```json
+{ "minimum_version": "1.0.62" }
+```
+
+Installed builds read it from
+`https://raw.githubusercontent.com/Kevinlabs26/TranscribePro/main/update-policy.json`
+3 seconds after startup and every 6 hours. A build below the minimum covers the
+main window (title bar excepted) with an "Update required" screen that offers
+**Restart and update**, **Retry** and **Download manually**; hotkeys and the tray
+can then only stop or pause. A running translation is not cut off, but the
+installer only starts once it is stopped. The last policy read is cached, so
+going offline does not lift a block; a policy that was never read never blocks.
+The address is fixed in code. Raise the minimum only for security fixes, and only
+after the new release (installer, `latest.yml`, `.blockmap`) is published,
+otherwise blocked users have nothing to update to. In development set
+`TRANSCRIBEPRO_DEV_MINIMUM_VERSION=99.0.0` to preview the screen.
+
 ## Smoke
 
 1. `.\scripts\smoke-preflight.ps1` on the build machine  

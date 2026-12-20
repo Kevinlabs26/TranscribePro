@@ -25,12 +25,14 @@ import { DAEMON_PORT } from '../../src/shared/constants'
 import { APP_DISPLAY_NAME } from '../../src/shared/product'
 import { trayManager } from './tray'
 import { trayMenuWindowManager } from './tray-menu-window'
+import { sendPrivacyOverlay } from './send-privacy-overlay'
 import { hotkeyManager } from './hotkeys'
 import { subtitleWindowManager } from './subtitle-window'
 import { phraseWindowManager } from './phrase-window'
 import { recordingIndicatorWindowManager } from './recording-indicator-window'
 import { desktopToastWindowManager } from './desktop-toast-window'
 import { setupAutoUpdater } from './updater'
+import { setupUpdatePolicy } from './update-policy'
 import { getCompletedUpdate, recordLaunchedVersion } from './update-completion'
 import {
   applyStartupGpuFallback,
@@ -174,6 +176,7 @@ function createMainWindow(): void {
     subtitleWindowManager.destroy()
     phraseWindowManager.destroy()
     recordingIndicatorWindowManager.destroy()
+    sendPrivacyOverlay.destroy()
     mainWindow = null
   })
 
@@ -210,6 +213,20 @@ function setupIPC(): void {
     translationActive = receiving || sending
     trayManager.updateStatus(receiving, sending)
     recordingIndicatorWindowManager.updateStatus(receiving, sending)
+  })
+
+  // What goes to the AI: the always-on-top box.
+  ipcMain.on('send-privacy-state', (event, state: unknown) => {
+    if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return
+    sendPrivacyOverlay.update(state)
+  })
+  ipcMain.on('send-privacy-level', (event, direction: unknown, level: unknown) => {
+    if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return
+    sendPrivacyOverlay.level(direction, level)
+  })
+  ipcMain.on('send-privacy-enabled', (event, enabled: unknown) => {
+    if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return
+    if (typeof enabled === 'boolean') sendPrivacyOverlay.setEnabled(enabled)
   })
 
   // Route standard window chrome controls to whichever trusted window sent the event.
@@ -507,6 +524,7 @@ app.whenReady().then(async () => {
 
   // 4. Tray
   trayManager.init(mainWindow!)
+  sendPrivacyOverlay.init(mainWindow!)
 
   // 5. Global hotkeys
   hotkeyManager.init(mainWindow!)
@@ -514,6 +532,7 @@ app.whenReady().then(async () => {
 
   // 6. Optional electron-updater (packaged + feed configured)
   setupAutoUpdater(() => mainWindow, () => translationActive)
+  setupUpdatePolicy(() => mainWindow)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -552,6 +571,7 @@ app.on('before-quit', (event) => {
   await pythonDaemon.stop()
 
  // 
+ sendPrivacyOverlay.destroy()
  trayManager.destroy()
 
  logger.info('Electron quit complete')

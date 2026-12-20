@@ -29,6 +29,7 @@ import { countRealSubtitles, resolveResumeActionMode, type ResumableSession } fr
 import { shouldWarnReceiveLoopback, buildReceiveOutputOptions } from '../shared/receivePlayback'
 import { extractDeviceDisplayName, resolvePersistedDevice } from '../shared/audioDeviceMatch'
 import { shouldSubmitTypedSpeechKey } from '../shared/typedSpeechKey'
+import { useFeedback } from '../components/AppFeedback'
 
 interface ConsolePageProps {
   streamType: Direction
@@ -111,6 +112,9 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const { source: languageSource, target: languageTarget, device: selectedDevice } = routes[streamType]
   const updateRoute = (patch: Partial<(typeof routes)[Direction]>) =>
     setRoutes(current => ({ ...current, [streamType]: { ...current[streamType], ...patch } }))
+  const updateRouteFor = (direction: Direction, patch: Partial<(typeof routes)[Direction]>) =>
+    setRoutes(current => ({ ...current, [direction]: { ...current[direction], ...patch } }))
+  const { confirm } = useFeedback()
   const setSelectedDevice = (device: string) => updateRoute({ device })
   const setLanguageSource = (source: string) => updateRoute({ source })
   const setLanguageTarget = (target: string) => updateRoute({ target })
@@ -572,8 +576,31 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const resumeModeFor = (direction: Direction) =>
     resolveResumeActionMode(lastSessions[direction], countRealSubtitles(subtitleEntries[direction]) > 0)
 
-  const startWithMode = (direction: Direction, resume: boolean) => {
+  // Another program's audio as the SEND source is confirmed every time: it can
+  // carry a meeting, a video or a private chat straight to the other party.
+  const confirmAppSource = async (): Promise<boolean> => {
+    const device = routes.send.device
+    if (!device.startsWith('app:')) return true
+    const pid = device.slice(4)
+    const app = processes.find((process) => String(process.pid) === pid)?.name.replace(/\.exe$/i, '')
+      || t('send_privacy.app_unknown', 'the selected app')
+    const ok = await confirm({
+      title: t('send_privacy.confirm_app_title', "Send this app's audio to the other party?"),
+      message: t('send_privacy.confirm_app_body', 'Everything {app} plays (web pages, videos, meetings) will be translated and sent to the other party.', { app }),
+      // Any app (browser, Teams web, WhatsApp, Messenger, Telegram...) may carry other calls: always warn.
+      warning: t('send_privacy.confirm_meeting_warning', "{app}'s audio may include other meetings, chats or videos, which would go to the AI and the other party too.", { app }),
+      acknowledge: t('send_privacy.confirm_meeting_ack', "I understand everything this app plays goes to the AI and the other party"),
+      confirmLabel: t('send_privacy.confirm_send', "Send this app's audio"),
+      cancelLabel: t('send_privacy.confirm_use_mic', 'Use the microphone instead'),
+      danger: true,
+    })
+    if (!ok) updateRouteFor('send', { device: 'mic:default' })
+    return ok
+  }
+
+  const startWithMode = async (direction: Direction, resume: boolean) => {
     if (streamBusy(direction)) return
+    if (direction === 'send' && !(await confirmAppSource())) return
     clearStreamError(direction)
     setPendingFor(direction, true)
     dismissSessionHub()
@@ -863,6 +890,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
     const statusLabel = busy
       ? stream.running ? t('console.stopping_short') : t('receive.status_starting')
       : streamErrors[direction] ? t('console.stream_error')
+        : stream.running && stream.paused ? t('send_privacy.paused_short', 'Paused')
         : stream.running ? t('console.stream_active')
           : direction === 'send' && stream.text_only && (speechOutput?.pending ?? 0) > 0
             ? t('console.send_running', 'Speaking output')
@@ -874,6 +902,12 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             onClick={() => toggleRef.current(direction)} disabled={streamBusyRef.current(direction)} aria-label={action} title={action}>
             {stream.running ? <StopIcon size={12} /> : <PlayIcon size={12} />}
           </button>
+          {stream.running && !stream.text_only && !busy && (
+            <button type="button" className={`stb-btn ${stream.paused ? 'is-start' : ''}`}
+              onClick={() => sendCommand({ command: `${stream.paused ? 'resume' : 'pause'}_${direction}` })}>
+              {stream.paused ? t('send_privacy.resume', 'Resume') : t('send_privacy.pause', 'Pause')}
+            </button>
+          )}
           {!stream.running && !busy && dirResumeMode !== 'fresh' && (
             <button
               type="button"
@@ -1079,11 +1113,22 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           {(() => {
             const currentResumeMode = resumeModeFor(streamType)
             if (running || stopping || currentResumeMode === 'fresh') {
+              const sendPaused = running && Boolean(status.paused)
               return (
-                <button className={`ctrl-action-btn ${running ? 'is-stop' : 'is-start'}`} onClick={() => toggle(streamType)} disabled={streamBusy(streamType)}>
-                  {running ? <StopIcon size={14} /> : <PlayIcon size={14} />}
-                  {stopping ? localizedStatusText() : running ? streamLabels.stop : streamLabels.start}
-                </button>
+                <div className="ctrl-action-group">
+                  {running && !stopping && !status.text_only && (
+                    <button type="button" className={`ctrl-action-btn ${sendPaused ? 'is-start' : 'is-pause'}`}
+                      title={sendPaused ? t('send_privacy.header_paused', 'Paused · no audio goes to AI') : undefined}
+                      onClick={() => sendCommand({ command: `${sendPaused ? 'resume' : 'pause'}_${streamType}` })}>
+                      {sendPaused ? <PlayIcon size={14} /> : <PauseGlyph />}
+                      {sendPaused ? t('send_privacy.resume', 'Resume') : t('send_privacy.pause', 'Pause')}
+                    </button>
+                  )}
+                  <button className={`ctrl-action-btn ${running ? 'is-stop' : 'is-start'}`} onClick={() => toggle(streamType)} disabled={streamBusy(streamType)}>
+                    {running ? <StopIcon size={14} /> : <PlayIcon size={14} />}
+                    {stopping ? localizedStatusText() : running ? streamLabels.stop : streamLabels.start}
+                  </button>
+                </div>
               )
             }
             const resumePrimary = currentResumeMode === 'resume_primary'
@@ -1524,5 +1569,14 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       </div>
       {phraseDrawerOpen && <PhraseDrawer open onClose={closePhraseDrawer} />}
     </div>
+  )
+}
+
+function PauseGlyph() {
+  return (
+    <svg width={14} height={14} viewBox="0 0 14 14" aria-hidden="true">
+      <rect x={3} y={2} width={3} height={10} rx={1} fill="currentColor" />
+      <rect x={8} y={2} width={3} height={10} rx={1} fill="currentColor" />
+    </svg>
   )
 }

@@ -887,6 +887,29 @@ def _use_gemini_live(*, transcribe_only=False, text_only=False) -> bool:
     )
 
 
+def _send_source_label(device_id) -> str:
+    """Program name for an app: source, so the live banner can say whose audio is sent."""
+    if not (isinstance(device_id, str) and device_id.startswith("app:")):
+        return ""
+    try:
+        import psutil
+
+        name = psutil.Process(int(device_id.removeprefix("app:"))).name()
+        return name.removesuffix(".exe").removesuffix(".EXE")
+    except Exception:
+        return ""
+
+
+def _receive_source_label(process_id, device_id) -> str:
+    """Program name when RECEIVE listens to one app; '' for the whole system output / a device."""
+    pid = process_id
+    if pid is None and isinstance(device_id, str) and device_id.startswith("app:"):
+        pid = device_id.removeprefix("app:")
+    if pid in (None, ""):
+        return ""
+    return _send_source_label(f"app:{pid}")
+
+
 class TranslationManager:
     def __init__(self):
         self.receive_pipeline = None
@@ -906,6 +929,50 @@ class TranslationManager:
 
     def emit(self, event_type, data):
         self._event_sink(event_type, data)
+
+    async def pause_capture(self, reason="manual", direction=None) -> bool:
+        """Stop anything new from reaching the AI (and the other party); sessions stay open.
+
+        direction None pauses every running direction.
+        """
+        from core.send_privacy import send_privacy_guard
+
+        if not send_privacy_guard.pause(reason, direction):
+            return False
+        if direction in (None, "send"):
+            pipeline = self.send_pipeline
+            if pipeline is not None and hasattr(pipeline, "interrupt_speech"):
+                try:
+                    await pipeline.interrupt_speech()  # cut translated speech already playing
+                except Exception as exc:
+                    logger.warning(f"interrupt on privacy pause failed: {exc}")
+        return True
+
+    def resume_capture(self, direction=None) -> bool:
+        from core.send_privacy import send_privacy_guard
+
+        return send_privacy_guard.resume(direction)
+
+    async def pause_send(self, reason="manual") -> bool:
+        return await self.pause_capture(reason, "send")
+
+    def resume_send(self) -> bool:
+        return self.resume_capture("send")
+
+    async def privacy_tick(self) -> None:
+        from core.send_privacy import send_privacy_guard
+
+        result = send_privacy_guard.tick(check_in=bool(getattr(settings, "privacy_box_enabled", True)))
+        if result is None:
+            return
+        if result[0] == "stop":
+            # Nobody answered the presence check: close both directions and their AI sessions.
+            reason = result[1]
+            await self.stop_all()
+            send_privacy_guard.stopped_reason = reason
+            self.emit("send_privacy", {"direction": "send", **send_privacy_guard.state()})
+            for direction in ("send", "receive"):
+                self.emit("status", {"direction": direction, "status": "Stopped", "running": False})
 
     def is_receive_playback_blocking_mic(self) -> bool:
         """Return True while RECEIVE translation speech is playing or within its acoustic echo tail."""
@@ -956,6 +1023,9 @@ class TranslationManager:
                 )
             raise
         self.receive_pipeline = pipeline
+        from core.send_privacy import send_privacy_guard
+
+        send_privacy_guard.started("receive", device_id, _receive_source_label(process_id, device_id))
 
     async def start_send(self, source_lang="zh", target_lang="en", device_id=None, output_device=None, transcribe_only=None, resume_session_id=None, **kw):
         async with self._send_lock:
@@ -967,6 +1037,12 @@ class TranslationManager:
                 settings.last_send_transcribe_only if transcribe_only is None else transcribe_only,
                 resume_session_id=resume_session_id,
             )
+            if self.send_microphone_running:
+                from core.send_privacy import send_privacy_guard
+
+                pipeline = self.send_pipeline
+                device = getattr(pipeline, "device_id", None) or "mic:default"
+                send_privacy_guard.send_started(device, _send_source_label(device))
 
     async def _start_send_pipeline(self, source_lang, target_lang, device_id, output_device, transcribe_only, *, text_only=False, resume_session_id=None):
         if _use_gemini_live(transcribe_only=transcribe_only, text_only=text_only):
@@ -1050,6 +1126,9 @@ class TranslationManager:
 
     async def stop_receive(self):
         if self.receive_pipeline:
+            from core.send_privacy import send_privacy_guard
+
+            send_privacy_guard.stopped("receive")
             sid = getattr(self.receive_pipeline, "_session_id", "")
             await self.receive_pipeline.stop()
             self.receive_pipeline = None
@@ -1064,6 +1143,9 @@ class TranslationManager:
 
     async def _stop_send(self):
         if self.send_pipeline:
+            from core.send_privacy import send_privacy_guard
+
+            send_privacy_guard.send_stopped()
             sid = getattr(self.send_pipeline, "_session_id", "")
             await self.send_pipeline.stop()
             self.send_pipeline = None

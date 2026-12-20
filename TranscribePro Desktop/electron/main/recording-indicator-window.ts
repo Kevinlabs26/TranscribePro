@@ -66,7 +66,7 @@ export class RecordingIndicatorWindowManager {
   private win: BrowserWindow | null = null
   private readyToShow = false
   private saveTimer: NodeJS.Timeout | null = null
-  private enabled = true
+  private enabled = false
   private mainWindowBackgrounded = false
   private status: RecordingIndicatorStatus = {
     receiving: false,

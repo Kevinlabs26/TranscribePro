@@ -4,6 +4,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from '../i18n'
 import { useDialogFocus } from '../hooks/useDialogFocus'
+import { matchesTypedConfirmation } from '../shared/typedConfirmation'
 
 export type ToastKind = 'info' | 'success' | 'error'
 
@@ -19,6 +20,14 @@ interface ConfirmOptions {
   confirmLabel?: string
   cancelLabel?: string
   danger?: boolean
+  /** Extra warning shown under the message. */
+  warning?: string
+  /** Checkbox that must be ticked before Confirm is enabled. */
+  acknowledge?: string
+  /** Words the user must type before Confirm is enabled (for dangerous switches). */
+  typeToConfirm?: string
+  /** Label above the typing box; {phrase} is replaced by typeToConfirm. */
+  typeToConfirmLabel?: string
 }
 
 type PendingDialog = ConfirmOptions & { resolve: (v: boolean) => void }
@@ -75,10 +84,14 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     toastTimers.current.add(timer)
   }, [])
 
+  const [acknowledged, setAcknowledged] = useState(false)
+  const [typed, setTyped] = useState('')
   const confirm = useCallback((opts: ConfirmOptions | string) => {
     if (!mounted.current) return Promise.resolve(false)
     const o: ConfirmOptions = typeof opts === 'string' ? { message: opts } : opts
     pendingDialog.current?.resolve(false)
+    setAcknowledged(false)
+    setTyped('')
     return new Promise<boolean>((resolve) => {
       const next = { ...o, resolve }
       pendingDialog.current = next
@@ -122,6 +135,30 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               {dialog.title || t('common.confirm_title', 'Please confirm')}
             </h3>
             <p id="app-modal-desc" className="app-modal-body">{dialog.message}</p>
+            {dialog.warning && <p className="app-modal-body app-modal-warning" role="note">{dialog.warning}</p>}
+            {dialog.acknowledge && (
+              <label className="app-modal-ack">
+                <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
+                <span>{dialog.acknowledge}</span>
+              </label>
+            )}
+            {dialog.typeToConfirm && (
+              <label className="app-modal-type">
+                <span>
+                  {(dialog.typeToConfirmLabel || t('common.type_to_confirm', 'Type "{phrase}" to continue'))
+                    .replace('{phrase}', dialog.typeToConfirm)}
+                </span>
+                <input
+                  type="text"
+                  value={typed}
+                  onChange={(e) => setTyped(e.target.value)}
+                  placeholder={dialog.typeToConfirm}
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-dialog-type
+                />
+              </label>
+            )}
             <div className="app-modal-actions">
               <button type="button" className="app-modal-btn" data-dialog-cancel onClick={() => closeDialog(false)}>
                 {dialog.cancelLabel || t('common.cancel', 'Cancel')}
@@ -130,6 +167,8 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 type="button"
                 className={`app-modal-btn app-modal-btn--primary ${dialog.danger ? 'is-danger' : ''}`}
                 onClick={() => closeDialog(true)}
+                disabled={(Boolean(dialog.acknowledge) && !acknowledged)
+                  || (Boolean(dialog.typeToConfirm) && !matchesTypedConfirmation(typed, dialog.typeToConfirm ?? ''))}
                 data-dialog-confirm
               >
                 {dialog.confirmLabel || t('common.confirm', 'Confirm')}

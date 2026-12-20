@@ -26,6 +26,8 @@ import { GlossaryPage } from './pages/GlossaryPage'
 import { PhrasesPage } from './features/phrases/PhrasesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { AppUpdateNotice } from './components/AppUpdateNotice'
+import { UpdateRequiredOverlay, useUpdateRequirement } from './components/UpdateRequiredOverlay'
+import type { UpdateRequirement } from './shared/updatePolicy'
 import { UsageNoticeModal } from './components/UsageNoticeModal'
 import { ByoSupportPage } from './pages/ByoSupportPage'
 import { StatsPage } from './pages/StatsPage'
@@ -44,6 +46,7 @@ import {
   ChartIcon, MicIcon, MinusIcon, MaximizeIcon, CloseIcon, RefreshIcon,
 } from './components/Icons'
 import { useWebSocket } from './hooks/useWebSocket'
+import { buildSendPrivacyPayload, pauseReasonMessage, playPrivacyCue, stoppedReasonMessage } from './shared/sendPrivacy'
 import { api } from './api/client'
 import {
   markCopyProgressForDirection,
@@ -303,6 +306,12 @@ const Sidebar: React.FC<SidebarProps> = React.memo(({ currentPath, onNavigate, c
   )
 })
 
+const UpdateRequiredHost: React.FC<{ requirement: UpdateRequirement; onStopAll: () => void }> = ({ requirement, onStopAll }) => {
+  const streamStatus = useStreamStatus()
+  const sessionActive = streamStatus.receive.running || streamStatus.send.running
+  return <UpdateRequiredOverlay requirement={requirement} sessionActive={sessionActive} onStopAll={onStopAll} />
+}
+
 interface AppUpdateNoticeHostProps {
   showOnboarding: boolean
 }
@@ -362,6 +371,17 @@ const AppShell: React.FC = () => {
   const [diagHint, setDiagHint] = useState('')
   const [showSidebarLabels, setShowSidebarLabels] = useState(false)
   const [showOnboarding, setShowOnboarding] = useState(false)
+  const updateRequirement = useUpdateRequirement()
+  const updateRequiredRef = useRef(false)
+  updateRequiredRef.current = Boolean(updateRequirement)
+  // Nothing behind the update screen can be focused or clicked.
+  const appBodyRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = appBodyRef.current
+    if (!el) return
+    if (updateRequirement) el.setAttribute('inert', '')
+    else el.removeAttribute('inert')
+  }, [updateRequirement])
   const [usageNoticeMode, setUsageNoticeMode] = useState<'mandatory' | 'review' | null>(null)
   const [previousNoticeVersion, setPreviousNoticeVersion] = useState('')
   // Support page for BYO keeps the main chrome (sidebar); settings is full workspace.
@@ -394,6 +414,7 @@ const AppShell: React.FC = () => {
     receive: { direction: 'receive', status: 'Stopped', running: false },
     send: { direction: 'send', status: 'Stopped', running: false },
   })
+  const lastPaused = useRef({ send: false, receive: false })
   const [subtitleSplitView, setSubtitleSplitView] = useState(false)
   // Keep live subtitles at app scope so navigating away from the console does
   // not unmount the only copy of the active session's transcript.
@@ -533,6 +554,44 @@ const AppShell: React.FC = () => {
         translationStatus.current.receive.running,
         translationStatus.current.send.running,
       )
+      if (!event.data.running) lastPaused.current[direction] = false
+      window.electronAPI?.setSendPrivacy?.(buildSendPrivacyPayload(translationStatus.current, t))
+    }
+    if (event.type === 'volume' && (event.data.direction === 'send' || event.data.direction === 'receive')
+      && translationStatus.current[event.data.direction as Direction].running) {
+      window.electronAPI?.setSendPrivacyLevel?.(event.data.direction as Direction, Number(event.data.value) || 0)
+    }
+    if (event.type === 'send_privacy') {
+      const { prompt_reason: prompt, stopped_reason: stopped } = event.data
+      const now = { send: Boolean(event.data.send?.paused), receive: Boolean(event.data.receive?.paused) }
+      const was = lastPaused.current
+      lastPaused.current = now
+      if (stopped && !prompt) {
+        playPrivacyCue(true)
+        toast(stoppedReasonMessage(stopped, t), 'error')
+        return
+      }
+      if (prompt) {
+        playPrivacyCue(true)
+        window.setTimeout(() => playPrivacyCue(true), 700)
+        toast(t('send_privacy.prompt_detail', 'Everything stops automatically in {seconds} s', { seconds: event.data.prompt_seconds ?? 60 }), 'error')
+        const withPrompt = { ...translationStatus.current, send: { ...translationStatus.current.send, prompt_reason: prompt, prompt_seconds: event.data.prompt_seconds } }
+        window.electronAPI?.setSendPrivacy?.(buildSendPrivacyPayload(withPrompt, t))
+        return
+      }
+      const newlyPaused = (['send', 'receive'] as const).find((d) => now[d] && !was[d])
+      const resumed = (['send', 'receive'] as const).some((d) => !now[d] && was[d])
+      if (newlyPaused) {
+        const reason = event.data[newlyPaused]?.pause_reason
+        playPrivacyCue(true)
+        toast(
+          `${t('send_privacy.toast_paused', 'Paused: no longer sent to AI')} — ${pauseReasonMessage(reason, t)}`,
+          reason === 'manual' ? 'info' : 'error',
+        )
+      } else if (resumed) {
+        playPrivacyCue(false)
+        toast(t('send_privacy.toast_resumed', 'Resumed: sending to AI again'), 'info')
+      }
     }
     if (event.type === 'translation') {
       const result = event.data as TranslationResult
@@ -637,7 +696,9 @@ const AppShell: React.FC = () => {
           window.electronAPI?.setAppLocale?.(lang)
         }
         setShowSidebarLabels(data.sidebar_show_labels ?? false)
-        window.electronAPI?.setRecordingIndicatorEnabled?.(data.background_recording_indicator ?? true)
+        // The background pill only runs while the privacy box is off (the two are mutually exclusive).
+        window.electronAPI?.setRecordingIndicatorEnabled?.((data.background_recording_indicator ?? false) && !(data.privacy_box_enabled ?? true))
+        window.electronAPI?.setSendPrivacyEnabled?.(data.privacy_box_enabled ?? true)
         setPreviousNoticeVersion(data.acknowledged_notice_app_version || '')
         if (shouldShowUsageNotice(data, APP_VERSION)) {
           setUsageNoticeMode('mandatory')
@@ -685,6 +746,14 @@ const AppShell: React.FC = () => {
     }
     window.addEventListener('recording-indicator-change', handleIndicatorSetting)
     return () => window.removeEventListener('recording-indicator-change', handleIndicatorSetting)
+  }, [])
+
+  useEffect(() => {
+    const handlePrivacyBoxSetting = (event: Event) => {
+      window.electronAPI?.setSendPrivacyEnabled?.(Boolean((event as CustomEvent<boolean>).detail))
+    }
+    window.addEventListener('privacy-box-change', handlePrivacyBoxSetting)
+    return () => window.removeEventListener('privacy-box-change', handlePrivacyBoxSetting)
   }, [])
 
   // Settings page toggled the live-captions checkbox; forward as a WS
@@ -803,8 +872,10 @@ const AppShell: React.FC = () => {
   useEffect(() => {
     if (!window.electronAPI) return
     const handleAction = (action: string) => {
+      // Too old to use: hotkeys and the tray may only stop or pause, never start anything.
+      if (updateRequiredRef.current && !['stop_all', 'toggle_send_pause'].includes(action)) return
       if (action === 'toggle_subtitle') window.electronAPI?.toggleSubtitleWindow()
-      else if (['toggle_receive', 'toggle_send', 'toggle_all', 'stop_all'].includes(action)) sendCommand({ command: action })
+      else if (['toggle_receive', 'toggle_send', 'toggle_all', 'stop_all', 'toggle_send_pause'].includes(action)) sendCommand({ command: action })
     }
     const unsubTray = window.electronAPI.onTrayAction(handleAction)
     const unsubHotkey = window.electronAPI.onHotkeyAction(handleAction)
@@ -834,7 +905,10 @@ const AppShell: React.FC = () => {
   return (
     <div className="app">
       <TitleBar />
-      <div className="app-body">
+      {updateRequirement && (
+        <UpdateRequiredHost requirement={updateRequirement} onStopAll={() => sendCommand({ command: 'stop_all' })} />
+      )}
+      <div className="app-body" ref={appBodyRef}>
         {!isSettingsWorkspace && <Sidebar
           currentPath={location.pathname}
           onNavigate={handleNavigate}
@@ -843,7 +917,7 @@ const AppShell: React.FC = () => {
           showLabels={showSidebarLabels}
         />}
         <main className={`main-area ${location.pathname === '/' || location.pathname === '/send' ? 'main-area--console' : ''}`}>
-          <AppUpdateNoticeHost showOnboarding={showOnboarding || usageNoticeMode === 'mandatory'} />
+          <AppUpdateNoticeHost showOnboarding={Boolean(updateRequirement) || showOnboarding || usageNoticeMode === 'mandatory'} />
           {(!connected || daemonHardFail) && (
             <div className={`conn-banner ${daemonHardFail ? 'conn-banner--danger' : ''}`} role="alert">
               <div className="conn-banner-text">

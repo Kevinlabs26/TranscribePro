@@ -266,7 +266,10 @@ def should_duck_pipeline_capture(
     """Keep local playback out of SEND mics and unisolated RECEIVE inputs."""
     if direction_value == "send":
         from core.audio_capture import MicrophoneCapture, ProcessAudioCapture
+        from core.send_privacy import send_privacy_guard
 
+        if send_privacy_guard.should_block():
+            return True  # paused for privacy: nothing new reaches the other party
         if isinstance(capture, ProcessAudioCapture) or (
             isinstance(capture, MicrophoneCapture) and capture.uses_virtual_cable
         ):
@@ -274,6 +277,10 @@ def should_duck_pipeline_capture(
         return should_duck_send_microphone(playback, manager=manager, phrase_player_mod=phrase_player_mod)
     if direction_value == "receive":
         from core.audio_capture import MicrophoneCapture, SystemAudioCapture
+        from core.send_privacy import send_privacy_guard
+
+        if send_privacy_guard.should_block("receive"):
+            return True  # paused for privacy: nothing new goes to the AI
 
         has_canceller = isinstance(capture, SystemAudioCapture) and getattr(capture, "playback_canceller", None) is not None
         if isinstance(capture, SystemAudioCapture) or (

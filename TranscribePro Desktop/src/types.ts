@@ -39,6 +39,36 @@ export interface StatusData {
   target_lang?: string
   session_id?: string
   resumed?: boolean
+  /** SEND only: paused for privacy (nothing reaches the other party). */
+  paused?: boolean
+  pause_reason?: string | null
+  /** SEND only: 'app' when another program's audio is the source. */
+  source_kind?: 'mic' | 'app' | 'system'
+  source_label?: string
+  /** Presence check running ('check_in'); everything stops when it runs out. */
+  prompt_reason?: string | null
+  prompt_seconds?: number | null
+}
+
+export interface SendPrivacyData {
+  direction: 'send'
+  paused: boolean
+  pause_reason: string | null
+  prompt_reason: string | null
+  prompt_seconds: number | null
+  stopped_reason: string | null
+  source_kind: 'mic' | 'app'
+  source_label: string
+  send?: PrivacyDirectionState
+  receive?: PrivacyDirectionState
+}
+
+export interface PrivacyDirectionState {
+  active: boolean
+  paused: boolean
+  pause_reason: string | null
+  source_kind: 'mic' | 'app' | 'system'
+  source_label: string
 }
 
 export interface SpeechOutputData {
@@ -94,6 +124,7 @@ export type WSEvent =
   | { type: 'asr_partial'; data: AsrPartialData }
   | { type: 'speech_output'; data: SpeechOutputData }
   | { type: 'privacy_auto_stop'; data: PrivacyAutoStopData }
+  | { type: 'send_privacy'; data: SendPrivacyData }
 
 /** Settings ( Python config.Settings) */
 export type ProviderModelType = 'text' | 'asr' | 'tts'
@@ -200,6 +231,7 @@ export interface AppSettings {
   receive_chinese_privacy_guard?: boolean
   receive_silence_auto_stop_minutes?: number
   background_recording_indicator?: boolean
+  privacy_box_enabled?: boolean
   last_receive_device?: string
   last_receive_device_name?: string
   last_send_input_device_name?: string
@@ -319,6 +351,9 @@ export interface ElectronAPI {
   openPath?: (targetPath: string) => Promise<{ ok: boolean }>
 
   setTranslationStatus: (receiving: boolean, sending: boolean) => void
+  setSendPrivacy?: (state: unknown) => void
+  setSendPrivacyLevel?: (direction: 'send' | 'receive', level: number) => void
+  setSendPrivacyEnabled?: (enabled: boolean) => void
   sendSubtitleUpdate: (direction: Direction, data: FloatingSubtitle | null) => void
   requestFloatingSubtitles: () => void
   toggleSubtitleWindow: () => void
@@ -350,6 +385,9 @@ export interface ElectronAPI {
   installAppUpdate?: () => Promise<{ ok: boolean }>
   getCompletedAppUpdate?: () => Promise<string | null>
   markCompletedAppUpdateShown?: (version: string) => Promise<void>
+  getUpdateRequirement?: () => Promise<import('./shared/updatePolicy').UpdateRequirement>
+  refreshUpdateRequirement?: () => Promise<import('./shared/updatePolicy').UpdateRequirement>
+  onUpdateRequirement?: (cb: (payload: import('./shared/updatePolicy').UpdateRequirement) => void) => () => void
   getAppUpdateStatus?: () => Promise<AppUpdateStatus>
   onAppUpdateStatus?: (cb: (payload: AppUpdateStatus) => void) => () => void
   showSystemNotification?: (title: string, body: string, theme?: 'light' | 'dark') => void

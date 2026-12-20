@@ -27,6 +27,7 @@ const DEFAULT_HOTKEYS: HotkeyBinding[] = [
  { accelerator: 'CommandOrControl+Shift+S', action: 'toggle_send', description: 'Toggle microphone captions' },
   { accelerator: 'CommandOrControl+Shift+T', action: 'toggle_subtitle', description: 'Toggle floating subtitles' },
   { accelerator: 'CommandOrControl+Shift+Space', action: 'toggle_all',  description: 'Toggle all translation' },
+  { accelerator: 'CommandOrControl+Alt+P', action: 'toggle_send_pause', description: 'Pause / resume sending to the other party' },
 ]
 
 /** settings.json hotkey_xxx Electron accelerator */
@@ -35,6 +36,7 @@ const HOTKEY_SETTING_MAP: Record<string, { action: string; description: string }
  hotkey_toggle_send: { action: 'toggle_send', description: 'Toggle microphone captions' },
   hotkey_toggle_subtitle: { action: 'toggle_subtitle', description: 'Toggle floating subtitles' },
   hotkey_toggle_all:      { action: 'toggle_all',      description: 'Toggle all translation' },
+  hotkey_toggle_send_pause: { action: 'toggle_send_pause', description: 'Pause / resume sending to the other party' },
 }
 
 /** Python (ctrl+shift+r) → Electron (CommandOrControl+Shift+R) */

@@ -7,6 +7,7 @@
 
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AppUpdateStatus, Direction, FloatingSubtitle, FloatingSubtitles } from '../../src/types'
+import type { UpdateRequirement } from '../../src/shared/updatePolicy'
 
 let cachedDaemonToken = ''
 
@@ -35,6 +36,15 @@ const api = {
  /** () */
   setTranslationStatus: (isReceiving: boolean, isSending: boolean) => {
     ipcRenderer.send('translation-status', isReceiving, isSending)
+  },
+  setSendPrivacy: (state: unknown) => {
+    ipcRenderer.send('send-privacy-state', state)
+  },
+  setSendPrivacyLevel: (direction: string, level: number) => {
+    ipcRenderer.send('send-privacy-level', direction, level)
+  },
+  setSendPrivacyEnabled: (enabled: boolean) => {
+    ipcRenderer.send('send-privacy-enabled', enabled)
   },
 
  // === ===
@@ -144,6 +154,13 @@ const api = {
   installAppUpdate: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('app-update-install'),
   getCompletedAppUpdate: (): Promise<string | null> => ipcRenderer.invoke('app-update-completed'),
   markCompletedAppUpdateShown: (version: string): Promise<void> => ipcRenderer.invoke('app-update-completed-shown', version),
+  getUpdateRequirement: (): Promise<UpdateRequirement> => ipcRenderer.invoke('update-requirement'),
+  refreshUpdateRequirement: (): Promise<UpdateRequirement> => ipcRenderer.invoke('update-requirement-refresh'),
+  onUpdateRequirement: (callback: (payload: UpdateRequirement) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: UpdateRequirement) => callback(payload)
+    ipcRenderer.on('update-requirement', handler)
+    return () => ipcRenderer.removeListener('update-requirement', handler)
+  },
   getAppUpdateStatus: (): Promise<AppUpdateStatus> => {
     return ipcRenderer.invoke('app-update-status')
   },
