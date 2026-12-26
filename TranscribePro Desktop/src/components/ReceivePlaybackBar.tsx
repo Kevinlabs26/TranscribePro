@@ -5,12 +5,14 @@ import { buildReceiveOutputOptions } from '../shared/receivePlayback'
 
 interface ReceivePlaybackBarProps {
   enabled: boolean
+  headphones: boolean
   outputDevice: string
   volume: number
   running: boolean
   routesReady: boolean
   devices: { id: string; name: string }[]
   onToggleEnabled: (nextEnabled: boolean) => void
+  onToggleHeadphones: (nextHeadphones: boolean) => void
   onSelectDevice: (nextDevice: string) => void
   onVolumeChange: (nextVolume: number) => void
   onVolumeCommit: (nextVolume: number) => void
@@ -19,12 +21,14 @@ interface ReceivePlaybackBarProps {
 /** Inline receive-direction translated speech playback toggle, headset selector, and gain control. */
 export const ReceivePlaybackBar: React.FC<ReceivePlaybackBarProps> = ({
   enabled,
+  headphones,
   outputDevice,
   volume,
   running,
   routesReady,
   devices,
   onToggleEnabled,
+  onToggleHeadphones,
   onSelectDevice,
   onVolumeChange,
   onVolumeCommit,
@@ -76,6 +80,19 @@ export const ReceivePlaybackBar: React.FC<ReceivePlaybackBarProps> = ({
             onVolumeChange={onVolumeChange}
             onVolumeCommit={onVolumeCommit}
           />
+          <label
+            className="ctrl-transcribe-only"
+            style={{ margin: 0 }}
+            title={t('console.receive_tts_headphones_hint', 'Keeps your microphone on while the translation is read aloud. Turn this off when using speakers, or the other party will hear it translated back.')}
+          >
+            <input
+              type="checkbox"
+              checked={headphones}
+              disabled={!routesReady}
+              onChange={(event) => onToggleHeadphones(event.target.checked)}
+            />
+            <span>{t('console.receive_tts_headphones', "I'm wearing headphones")}</span>
+          </label>
         </>
       )}
     </div>

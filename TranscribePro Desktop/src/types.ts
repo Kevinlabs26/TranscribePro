@@ -206,6 +206,7 @@ export interface AppSettings {
   receive_tts_enabled?: boolean
   receive_tts_output_device?: string
   receive_tts_volume?: number
+  receive_tts_headphones?: boolean
   send_monitor_mode?: SendMonitorMode
   auto_record: boolean
   /** 0 = keep forever */

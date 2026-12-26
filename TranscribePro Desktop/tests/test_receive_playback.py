@@ -273,3 +273,66 @@ def test_default_receive_tts_volume_is_70_while_send_tts_stays_100():
     defaults = Settings()
     assert defaults.receive_tts_volume == 70
     assert defaults.tts_volume == 100
+
+
+@pytest.mark.asyncio
+async def test_mic_reopens_while_live_turn_is_still_open(monkeypatch):
+    """The mic returns once the read-aloud fades, not when the idle live turn finally closes."""
+    turn_closed = asyncio.Event()
+
+    async def frames():
+        yield np.full(240, 0.5, dtype=np.float32)
+        yield np.zeros(240, dtype=np.float32)
+        await turn_closed.wait()
+
+    class Output:
+        active = False
+        latency = 0.0
+
+        def __init__(self, **_kw):
+            pass
+
+        def start(self):
+            self.active = True
+
+        def write(self, block):
+            if block.any():
+                assert playback.blocks_microphone()
+
+        def stop(self):
+            self.active = False
+
+        def abort(self):
+            self.active = False
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(audio_capture, "MAC_AUDIO", False)
+    monkeypatch.setattr(settings, "receive_tts_enabled", True)
+    monkeypatch.setattr(settings, "receive_tts_volume", 100)
+    monkeypatch.setattr(audio_capture.sd, "query_devices", lambda *args: {"hostapi": 0, "name": "Headphones", "max_output_channels": 2})
+    monkeypatch.setattr(audio_capture.sd, "query_hostapis", lambda *args: {"name": "MME"})
+    monkeypatch.setattr(audio_capture.sd, "OutputStream", Output)
+    playback = audio_capture.AudioPlayback("system", role="receive")
+    playing = asyncio.create_task(playback.play_pcm_async(frames(), 24000))
+    await asyncio.sleep(0.2)
+    assert playback.blocks_microphone()
+    await asyncio.sleep(playback.ECHO_TAIL_SECONDS + 0.2)
+    assert not playing.done()
+    assert not playback.blocks_microphone()
+    turn_closed.set()
+    assert await asyncio.wait_for(playing, 3)
+    assert not playback.blocks_microphone()
+
+
+def test_headphones_option_keeps_mic_open_during_read_aloud(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.pipeline import TranslationManager
+
+    manager = SimpleNamespace(receive_pipeline=SimpleNamespace(playback=SimpleNamespace(blocks_microphone=lambda: True)))
+    monkeypatch.setattr(settings, "receive_tts_headphones", False)
+    assert TranslationManager.is_receive_playback_blocking_mic(manager)
+    monkeypatch.setattr(settings, "receive_tts_headphones", True)
+    assert not TranslationManager.is_receive_playback_blocking_mic(manager)

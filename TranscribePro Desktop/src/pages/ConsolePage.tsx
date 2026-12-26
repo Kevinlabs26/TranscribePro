@@ -100,6 +100,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const [receiveTtsEnabled, setReceiveTtsEnabled] = useState(false)
   const [receiveTtsOutputDevice, setReceiveTtsOutputDevice] = useState('system')
   const [receiveTtsVolume, setReceiveTtsVolume] = useState(70)
+  const [receiveTtsHeadphones, setReceiveTtsHeadphones] = useState(false)
   const [routes, setRoutes] = useState(DEFAULT_ROUTES)
   const [routesReady, setRoutesReady] = useState(false)
   const [devicesLoaded, setDevicesLoaded] = useState(false)
@@ -660,6 +661,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         setReceiveTtsEnabled(saved.receive_tts_enabled ?? false)
         setReceiveTtsOutputDevice(saved.receive_tts_output_device || 'system')
         setReceiveTtsVolume(saved.receive_tts_volume ?? 70)
+        setReceiveTtsHeadphones(saved.receive_tts_headphones ?? false)
         setSendMonitorMode(saved.send_monitor_mode || 'off')
         setRoutesReady(true)
       }).catch(() => {
@@ -1217,12 +1219,20 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             </div>
             <ReceivePlaybackBar
               enabled={receiveTtsEnabled}
+              headphones={receiveTtsHeadphones}
               outputDevice={receiveTtsOutputDevice}
               volume={receiveTtsVolume}
               running={running}
               routesReady={routesReady}
               devices={receiveOutputDevices}
               onToggleEnabled={(nextEnabled) => { void handleToggleReceiveTts(nextEnabled) }}
+              onToggleHeadphones={(nextHeadphones) => {
+                setReceiveTtsHeadphones(nextHeadphones)
+                api.updateSettings({ receive_tts_headphones: nextHeadphones }).catch((error: Error) => {
+                  setReceiveTtsHeadphones(!nextHeadphones)
+                  pushToast({ variant: 'warn', title: t('console.receive_tts_headphones_failed', 'Could not change the headphones option'), message: error.message })
+                })
+              }}
               onSelectDevice={(nextDevice) => {
                 const recvOutputOpts = buildReceiveOutputOptions(receiveOutputDevices, 'system')
                 const nextName = extractDeviceDisplayName(recvOutputOpts, nextDevice)

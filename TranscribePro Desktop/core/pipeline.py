@@ -976,6 +976,8 @@ class TranslationManager:
 
     def is_receive_playback_blocking_mic(self) -> bool:
         """Return True while RECEIVE translation speech is playing or within its acoustic echo tail."""
+        if settings.receive_tts_headphones:
+            return False  # the mic cannot hear headphones, so the user may talk over the read-aloud
         recv = self.receive_pipeline
         playback = getattr(recv, "playback", None)
         blocks_fn = getattr(playback, "blocks_microphone", None)

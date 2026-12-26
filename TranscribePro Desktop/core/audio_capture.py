@@ -694,6 +694,7 @@ class MicrophoneCapture:
 
 class AudioPlayback:
     ECHO_TAIL_SECONDS = 0.6
+    AUDIBLE_PEAK = 0.004  # quieter blocks are padding, not speech the mic could pick up
 
     def __init__(self, device_id=None, *, role="send", isolated_stream=False):
         self.device_id = device_id
@@ -908,7 +909,15 @@ class AudioPlayback:
                             frame_block = np.repeat(out_samples.reshape(-1, 1), out_ch, axis=1)
                         else:
                             frame_block = out_samples.reshape(-1, 1)
+                        # A live turn stays open for seconds after its last word. Hold the mic only until
+                        # the last audible block fades, or the user's next sentence loses its start.
+                        audible = not self.uses_virtual_cable and float(np.max(np.abs(out_samples), initial=0.0)) >= self.AUDIBLE_PEAK
+                        if audible:
+                            self._echo_until = float("inf")
                         stream.write(frame_block)
+                        if audible:
+                            buffered = float(getattr(stream, "latency", 0.0) or 0.0)
+                            self._echo_until = time.monotonic() + buffered + self.ECHO_TAIL_SECONDS
                         if monitor_sink is not None:
                             monitor_sink.push(frame_block)
                         if notify_started:
@@ -938,7 +947,8 @@ class AudioPlayback:
                         try:
                             stream.close()
                         finally:
-                            self._echo_until = time.monotonic() + self.ECHO_TAIL_SECONDS
+                            # Never restart a hold that already ran out while the turn sat idle.
+                            self._echo_until = min(self._echo_until, time.monotonic() + self.ECHO_TAIL_SECONDS)
         finally:
             if os.name == "nt":
                 pythoncom.CoUninitialize()

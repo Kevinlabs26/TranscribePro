@@ -36,7 +36,7 @@ for _dir in (CONFIG_DIR, LOGS_DIR, RECORDINGS_DIR, MODELS_DIR):
         _dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
-APP_VERSION = "1.0.62"
+APP_VERSION = "1.0.63-beta"
 APP_NAME = "TranscribePro"
 # GitHub owner/repo for default update + support links (override with TRANSCRIBEPRO_GITHUB_REPO).
 GITHUB_REPO = (os.getenv("TRANSCRIBEPRO_GITHUB_REPO") or "Kevinlabs26/TranscribePro").strip().strip("/")
@@ -469,6 +469,7 @@ class Settings(BaseSettings):
     receive_tts_output_device: str = Field(default="system")
     receive_tts_output_device_name: str = Field(default="")
     receive_tts_volume: int = Field(default=70, ge=0, le=100)
+    receive_tts_headphones: bool = Field(default=False)
     last_send_source_lang: str = Field(default="zh")
     last_send_target_lang: str = Field(default="fr")
     last_send_output_device: str = Field(default="default")
